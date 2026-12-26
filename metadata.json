@@ -1,0 +1,6 @@
+{
+  "name": "Nope!-Private Gallery",
+  "description": "見せたい写真・動画のみを安全に表示させ、勝手なスワイプや他アプリへの移動をガードするプライバシー保護ギャラリーアプリです。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
