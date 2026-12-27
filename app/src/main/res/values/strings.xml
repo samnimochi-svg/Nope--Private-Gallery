@@ -46,4 +46,6 @@
     <string name="unpinned_warning_title">App is not pinned yet</string>
     <string name="unpinned_warning_desc">Without pinning, others can switch to other apps and photos. Tap \"Pin app\" and confirm to lock the screen. (If no prompt appears, enable App Pinning in device settings.)</string>
     <string name="unpinned_retry_button">Pin app</string>
+    <string name="menu_mute_notifications">Mute notifications while viewing</string>
+    <string name="dnd_access_needed">Allow Do Not Disturb access for this app</string>
 </resources>

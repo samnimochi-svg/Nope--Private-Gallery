@@ -95,6 +95,8 @@ fun GallerySelectionScreen(
     onToggleUseDeviceCredentialOnly: () -> Unit,
     onToggleSkipAuthOnShare: () -> Unit,
     onSaveDefaultPicker: (DefaultPickerPreference) -> Unit = {},
+    muteNotifications: Boolean = false,
+    onToggleMuteNotifications: () -> Unit = {},
     onAddImages: (List<Uri>) -> Unit,
     onMediaPickerLaunching: () -> Unit = {},
     onMediaPickerFinished: () -> Unit = {},
@@ -279,6 +281,16 @@ fun GallerySelectionScreen(
                             )
 
                             HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_mute_notifications)) },
+                                onClick = onToggleMuteNotifications,
+                                trailingIcon = {
+                                    Switch(
+                                        checked = muteNotifications,
+                                        onCheckedChange = { onToggleMuteNotifications() }
+                                    )
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_change_picker_app)) },
                                 onClick = {

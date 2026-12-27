@@ -46,4 +46,6 @@
     <string name="unpinned_warning_title">まだアプリが固定されていません</string>
     <string name="unpinned_warning_desc">このまま渡すと他のアプリや写真を見られてしまいます。「アプリを固定する」を押して「はい」を選択してください。（確認画面が出ない場合は端末設定で「アプリの固定」をオンにしてください）</string>
     <string name="unpinned_retry_button">アプリを固定する</string>
+    <string name="menu_mute_notifications">表示中は通知をミュート</string>
+    <string name="dnd_access_needed">このアプリに「サイレントモードへのアクセス」を許可してください</string>
 </resources>

@@ -46,6 +46,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import android.provider.Settings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,6 +64,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import coil.Coil
@@ -76,6 +81,9 @@ class MainActivity : FragmentActivity() {
 
     private lateinit var mediaRepository: MediaRepository
     private lateinit var viewModel: MainViewModel
+    private lateinit var dnd: DndController
+    private var isAuthenticating = false
+    private var muteNotifications by mutableStateOf(false)
     private var pendingAuthSuccess: (() -> Unit)? = null
     private var pendingAuthCancel: (() -> Unit)? = null
 
@@ -128,6 +136,11 @@ class MainActivity : FragmentActivity() {
 
         mediaRepository = MediaRepository(this)
         viewModel = ViewModelProvider(this)[MainViewModel::class.java]
+
+        dnd = DndController(this)
+        muteNotifications = dnd.isEnabledBySetting
+        // 前回、強制終了などで戻せなかった場合の後始末
+        if (!viewModel.isSecureModeActive) dnd.disable()
 
         if (!viewModel.isInitialized) {
             val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -285,11 +298,12 @@ class MainActivity : FragmentActivity() {
                             isAppPinned = viewModel.isAppPinned,
                             onRequestPin = { startPinning() },
                             onCheckPinState = {
-                                viewModel.isAppPinned = checkIsAppPinned()
+                                refreshPinState()
                             },
                             onUnlockRequested = {
                                 authenticateAndUnlock {
                                     viewModel.isSecureModeActive = false
+                                    dnd.disable()
                                     if (viewModel.isLaunchedFromShare) {
                                         exitApp()
                                     }
@@ -324,6 +338,8 @@ class MainActivity : FragmentActivity() {
                                     .putBoolean("skipAuthOnShare", viewModel.skipAuthOnShare)
                                     .apply()
                             },
+                            muteNotifications = muteNotifications,
+                            onToggleMuteNotifications = { toggleMuteNotifications() },
                             onSaveDefaultPicker = { pref ->
                                 viewModel.defaultPicker = pref
                                 val editor = getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
@@ -397,6 +413,10 @@ class MainActivity : FragmentActivity() {
         if (!viewModel.isPickingMedia || !isInteractive) {
             viewModel.isAppUnlocked = false
         }
+        // 固定されていない状態でアプリを離れたら通知を戻す
+        if (!isChangingConfigurations && !isAuthenticating && !checkIsAppPinned()) {
+            dnd.disable()
+        }
         if (viewModel.isSecureModeActive && !isChangingConfigurations && !isInteractive) {
             exitApp()
         }
@@ -414,12 +434,13 @@ class MainActivity : FragmentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            viewModel.isAppPinned = checkIsAppPinned()
+            refreshPinState()
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (isFinishing) dnd.disable()
         try {
             unregisterReceiver(screenOffReceiver)
         } catch (e: Exception) {
@@ -504,7 +525,32 @@ class MainActivity : FragmentActivity() {
         return am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
     }
 
+    private fun refreshPinState() {
+        val pinned = checkIsAppPinned()
+        // 認証のためにアプリ自身が固定を外している間は、通知を戻さない
+        if (viewModel.isAppPinned && !pinned && !isAuthenticating) {
+            dnd.disable()
+        }
+        viewModel.isAppPinned = pinned
+    }
+
+    private fun toggleMuteNotifications() {
+        muteNotifications = !muteNotifications
+        dnd.isEnabledBySetting = muteNotifications
+        if (muteNotifications && !dnd.hasAccess) {
+            Toast.makeText(this, R.string.dnd_access_needed, Toast.LENGTH_LONG).show()
+            viewModel.isPickingMedia = true // 設定画面から戻っても再認証にしない
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            } catch (e: Exception) {
+                viewModel.isPickingMedia = false
+                e.printStackTrace()
+            }
+        }
+    }
+
     private fun startPinning() {
+        if (viewModel.isSecureModeActive) dnd.enable()
         try {
             startLockTask()
         } catch (e: Exception) {
@@ -647,16 +693,21 @@ class MainActivity : FragmentActivity() {
             e.printStackTrace()
         }
 
+        isAuthenticating = true
         authenticate(
             title = getString(R.string.auth_title_unlock),
             subtitle = getString(R.string.auth_subtitle_unlock),
             onSuccess = {
+                isAuthenticating = false
                 onSuccess()
             },
             onCancelOrError = {
                 // If user cancels or authentication fails, re-pin if secure mode is still active
+                isAuthenticating = false
                 if (viewModel.isSecureModeActive) {
                     startPinning()
+                    // ホームに戻るなどで認証が中断された場合は通知を戻す
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) dnd.disable()
                 }
             }
         )
@@ -670,6 +721,7 @@ class MainActivity : FragmentActivity() {
         }
 
         viewModel.isSecureModeActive = false
+        dnd.disable()
         if (!viewModel.keepHistory) {
             lifecycleScope.launch {
                 val ids = viewModel.galleryImages.map { it.id }
