@@ -156,6 +156,8 @@ flowchart TD
   </tr>
 </table>
 
+<sub>※ 動画・画像表示ライブラリ（Media3 ExoPlayer / Coil）の内部仕様により、最終APKには接続状態確認用の <code>ACCESS_NETWORK_STATE</code> が自動で含まれますが、<code>INTERNET</code> 権限は保持していないため外部通信は一切できません。</sub>
+
 ### ❌ 要求しない権限（6つ）
 
 - ❌ **インターネット接続の権限** `INTERNET`  
@@ -233,3 +235,6 @@ flowchart TD
 
 本アプリは **GNU General Public License v3.0 (GPL-3.0)** の下で公開されています。  
 詳細は [LICENSE](LICENSE) ファイルをご確認ください。
+
+<sub>※ 記載されている会社名・製品名（Android、Google フォト、Samsung、Galaxy、One UI 等）は各社の商標または登録商標です。本アプリは各社の公式アプリではありません。</sub>
+
