@@ -83,6 +83,7 @@ import kotlinx.coroutines.launch
 class MainActivity : FragmentActivity() {
 
     private lateinit var mediaRepository: MediaRepository
+    private lateinit var markedHistoryRepository: MarkedHistoryRepository
     private lateinit var viewModel: MainViewModel
     private lateinit var dnd: DndController
     private var isAuthenticating = false
@@ -140,6 +141,7 @@ class MainActivity : FragmentActivity() {
         )
 
         mediaRepository = MediaRepository(this)
+        markedHistoryRepository = MarkedHistoryRepository(this)
         viewModel = ViewModelProvider(this)[MainViewModel::class.java]
 
         dnd = DndController(this)
@@ -153,6 +155,7 @@ class MainActivity : FragmentActivity() {
             viewModel.keepHistory = prefs.getBoolean("keepHistory", true)
             viewModel.useDeviceCredentialOnly = prefs.getBoolean("useDeviceCredentialOnly", false)
             viewModel.skipAuthOnShare = prefs.getBoolean("skipAuthOnShare", false)
+            viewModel.pdfSinglePageMode = prefs.getBoolean("pdfSinglePageMode", false)
             val savedPickerPkg = prefs.getString("defaultPickerPackage", null)
             val savedPickerIsSystem = prefs.getBoolean("defaultPickerIsSystem", false)
             viewModel.defaultPicker = DefaultPickerPreference(
@@ -160,13 +163,28 @@ class MainActivity : FragmentActivity() {
                 isSystemPhotoPicker = savedPickerIsSystem
             )
 
+            val loadedMedia = mediaRepository.getHistory()
+            val validIds = loadedMedia.map { it.id }.toSet()
+            val storedActive = markedHistoryRepository.loadActiveMarks().filter { it in validIds }
+            val storedSessions = markedHistoryRepository.pruneMissing(
+                validMediaIds = validIds,
+                sessions = markedHistoryRepository.loadSavedSessions()
+            )
+            viewModel.markedMediaIds.addAll(storedActive)
+            markedHistoryRepository.saveActiveMarks(storedActive)
+            viewModel.savedMarkedSessions.addAll(storedSessions)
+
             if (!viewModel.keepHistory) {
-                lifecycleScope.launch {
-                    val ids = mediaRepository.getHistory().map { it.id }
-                    mediaRepository.deleteMedia(ids)
+                val protectedIds = getProtectedMediaIds()
+                val removableIds = loadedMedia.map { it.id }.filterNot { it in protectedIds }
+                if (removableIds.isNotEmpty()) {
+                    lifecycleScope.launch {
+                        mediaRepository.deleteMedia(removableIds)
+                    }
                 }
+                viewModel.galleryImages.addAll(loadedMedia.filter { it.id in protectedIds })
             } else {
-                viewModel.galleryImages.addAll(mediaRepository.getHistory())
+                viewModel.galleryImages.addAll(loadedMedia)
             }
             viewModel.isInitialized = true
         }
@@ -339,6 +357,16 @@ class MainActivity : FragmentActivity() {
                         SecureSlideshowScreen(
                             imageUris = viewModel.secureImages,
                             isAppPinned = viewModel.isAppPinned,
+                            markedIds = viewModel.markedMediaIds.toSet(),
+                            onToggleMark = { id -> toggleMark(id) },
+                            pdfSinglePageMode = viewModel.pdfSinglePageMode,
+                            onTogglePdfSinglePageMode = {
+                                viewModel.pdfSinglePageMode = !viewModel.pdfSinglePageMode
+                                getSharedPreferences("settings", Context.MODE_PRIVATE)
+                                    .edit()
+                                    .putBoolean("pdfSinglePageMode", viewModel.pdfSinglePageMode)
+                                    .apply()
+                            },
                             onRequestPin = { startPinning() },
                             onCheckPinState = {
                                 refreshPinState()
@@ -347,7 +375,11 @@ class MainActivity : FragmentActivity() {
                                 authenticateAndUnlock {
                                     viewModel.isSecureModeActive = false
                                     dnd.disable()
-                                    if (viewModel.isLaunchedFromShare) {
+                                    if (viewModel.markedMediaIds.isNotEmpty()) {
+                                        persistCurrentMarksAsSession(showToast = false)
+                                        viewModel.isLaunchedFromShare = false
+                                        viewModel.showMarkedReviewOnReturn = true
+                                    } else if (viewModel.isLaunchedFromShare) {
                                         exitApp()
                                     }
                                 }
@@ -386,6 +418,16 @@ class MainActivity : FragmentActivity() {
                             showLockscreenNotifWarning = lockscreenNotifExposed && !dismissLockscreenNotifWarning,
                             onDismissLockscreenNotifWarning = { dismissLockscreenNotifWarning = true },
                             onOpenLockscreenNotificationSettings = { openLockscreenNotificationSettings() },
+                            markedIds = viewModel.markedMediaIds.toSet(),
+                            savedSessions = viewModel.savedMarkedSessions.toList(),
+                            autoOpenMarkedReview = viewModel.showMarkedReviewOnReturn,
+                            onAutoOpenMarkedReviewConsumed = { viewModel.showMarkedReviewOnReturn = false },
+                            onToggleMark = { id -> toggleMark(id) },
+                            onClearMarked = { clearActiveMarks() },
+                            onSaveMarkedSession = { persistCurrentMarksAsSession(showToast = true) },
+                            onOpenSavedSession = { session -> openSavedSession(session) },
+                            onDeleteSavedSession = { sessionId -> deleteSavedSession(sessionId) },
+                            onShareMedia = { items -> shareMediaItems(items) },
                             onSaveDefaultPicker = { pref ->
                                 viewModel.defaultPicker = pref
                                 val editor = getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
@@ -428,11 +470,23 @@ class MainActivity : FragmentActivity() {
                                 lifecycleScope.launch {
                                     mediaRepository.deleteMedia(ids)
                                     viewModel.galleryImages.removeAll { it.id in ids }
+                                    viewModel.markedMediaIds.removeAll { it in ids }
+                                    markedHistoryRepository.saveActiveMarks(viewModel.markedMediaIds.toList())
+                                    val validIds = viewModel.galleryImages.map { it.id }.toSet()
+                                    val pruned = markedHistoryRepository.pruneMissing(
+                                        validMediaIds = validIds,
+                                        sessions = viewModel.savedMarkedSessions.toList()
+                                    )
+                                    viewModel.savedMarkedSessions.clear()
+                                    viewModel.savedMarkedSessions.addAll(pruned)
                                 }
                             },
                             onStartSecureMode = {
                                 val selectedMedia = viewModel.galleryImages.filter { it.isSelected }
                                 if (selectedMedia.isNotEmpty()) {
+                                    clearActiveMarks()
+                                    viewModel.currentViewingSessionId = null
+                                    viewModel.showMarkedReviewOnReturn = false
                                     viewModel.secureImages.clear()
                                     viewModel.secureImages.addAll(selectedMedia)
                                     viewModel.isSecureModeActive = true
@@ -464,6 +518,9 @@ class MainActivity : FragmentActivity() {
             dnd.disable()
         }
         if (viewModel.isSecureModeActive && !isChangingConfigurations && !isInteractive) {
+            if (viewModel.markedMediaIds.isNotEmpty()) {
+                persistCurrentMarksAsSession(showToast = false)
+            }
             exitApp()
         }
     }
@@ -487,7 +544,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (isFinishing) dnd.disable()
+        if (isFinishing) {
+            if (viewModel.markedMediaIds.isNotEmpty()) {
+                persistCurrentMarksAsSession(showToast = false)
+            }
+            dnd.disable()
+        }
         try {
             unregisterReceiver(screenOffReceiver)
         } catch (e: Exception) {
@@ -533,7 +595,11 @@ class MainActivity : FragmentActivity() {
 
             val uniqueUris = uris.filter { it != Uri.EMPTY }.filter { uri ->
                 val mimeType = contentResolver.getType(uri) ?: intent.type
-                mimeType?.startsWith("image/") == true || mimeType?.startsWith("video/") == true
+                val uriLower = uri.toString().lowercase()
+                mimeType?.startsWith("image/") == true ||
+                    mimeType?.startsWith("video/") == true ||
+                    mimeType == "application/pdf" ||
+                    uriLower.endsWith(".pdf")
             }.distinct()
 
             if (uniqueUris.isNotEmpty()) {
@@ -549,6 +615,9 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     if (savedMedia.isNotEmpty()) {
+                        clearActiveMarks()
+                        viewModel.currentViewingSessionId = null
+                        viewModel.showMarkedReviewOnReturn = false
                         viewModel.secureImages.clear()
                         viewModel.secureImages.addAll(savedMedia)
                         viewModel.isSecureModeActive = true
@@ -619,6 +688,87 @@ class MainActivity : FragmentActivity() {
         lockscreenNotifExposed = exposed
         if (!exposed) {
             dismissLockscreenNotifWarning = false
+        }
+    }
+
+    private fun toggleMark(id: String) {
+        if (id in viewModel.markedMediaIds) {
+            viewModel.markedMediaIds.remove(id)
+        } else {
+            viewModel.markedMediaIds.add(id)
+        }
+        markedHistoryRepository.saveActiveMarks(viewModel.markedMediaIds.toList())
+        if (viewModel.markedMediaIds.isNotEmpty()) {
+            // Persist immediately into saved sessions so power-off/kill can never lose checked items
+            persistCurrentMarksAsSession(showToast = false)
+        } else if (viewModel.isSecureModeActive) {
+            val emptySessionId = viewModel.currentViewingSessionId
+            if (emptySessionId != null) {
+                deleteSavedSession(emptySessionId)
+                viewModel.currentViewingSessionId = null
+            }
+        }
+    }
+
+    private fun clearActiveMarks() {
+        viewModel.markedMediaIds.clear()
+        markedHistoryRepository.saveActiveMarks(emptyList())
+    }
+
+    private fun getProtectedMediaIds(): Set<String> {
+        val fromActive = viewModel.markedMediaIds.toSet()
+        val fromSessions = viewModel.savedMarkedSessions.flatMap { it.mediaIds }.toSet()
+        return fromActive + fromSessions
+    }
+
+    private fun persistCurrentMarksAsSession(showToast: Boolean) {
+        val ids = viewModel.markedMediaIds.toList()
+        if (ids.isEmpty()) return
+        val (savedId, updated) = markedHistoryRepository.recordSession(
+            mediaIds = ids,
+            existing = viewModel.savedMarkedSessions.toList(),
+            sessionId = viewModel.currentViewingSessionId
+        )
+        viewModel.currentViewingSessionId = savedId
+        viewModel.savedMarkedSessions.clear()
+        viewModel.savedMarkedSessions.addAll(updated)
+        if (showToast) {
+            Toast.makeText(this, R.string.saved_checks_saved_toast, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openSavedSession(session: SavedMarkedSession) {
+        val validIds = viewModel.galleryImages.map { it.id }.toSet()
+        val ids = session.mediaIds.filter { it in validIds }
+        viewModel.currentViewingSessionId = session.id
+        viewModel.markedMediaIds.clear()
+        viewModel.markedMediaIds.addAll(ids)
+        markedHistoryRepository.saveActiveMarks(ids)
+    }
+
+    private fun deleteSavedSession(sessionId: String) {
+        val next = viewModel.savedMarkedSessions.filterNot { it.id == sessionId }
+        viewModel.savedMarkedSessions.clear()
+        viewModel.savedMarkedSessions.addAll(next)
+        markedHistoryRepository.saveSessions(next)
+        if (!viewModel.keepHistory) {
+            val protectedIds = getProtectedMediaIds()
+            val removableIds = viewModel.galleryImages.map { it.id }.filterNot { it in protectedIds }
+            if (removableIds.isNotEmpty()) {
+                lifecycleScope.launch {
+                    mediaRepository.deleteMedia(removableIds)
+                    viewModel.galleryImages.removeAll { it.id in removableIds }
+                }
+            }
+        }
+    }
+
+    private fun shareMediaItems(items: List<GalleryMedia>) {
+        if (items.isEmpty()) return
+        viewModel.isPickingMedia = true // 共有シートから戻っても再認証にしない
+        val launched = launchMediaShareChooser(this, items)
+        if (!launched) {
+            viewModel.isPickingMedia = false
         }
     }
 
@@ -787,6 +937,9 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun exitApp() {
+        if (viewModel.markedMediaIds.isNotEmpty()) {
+            persistCurrentMarksAsSession(showToast = false)
+        }
         try {
             stopLockTask()
         } catch (e: Exception) {
@@ -796,10 +949,14 @@ class MainActivity : FragmentActivity() {
         viewModel.isSecureModeActive = false
         dnd.disable()
         if (!viewModel.keepHistory) {
-            lifecycleScope.launch {
-                val ids = viewModel.galleryImages.map { it.id }
-                mediaRepository.deleteMedia(ids)
-                viewModel.galleryImages.clear()
+            // Keep checked/saved media files so saved check lists never vanish unexpectedly
+            val protectedIds = getProtectedMediaIds()
+            val removableIds = viewModel.galleryImages.map { it.id }.filterNot { it in protectedIds }
+            if (removableIds.isNotEmpty()) {
+                lifecycleScope.launch {
+                    mediaRepository.deleteMedia(removableIds)
+                    viewModel.galleryImages.removeAll { it.id in removableIds }
+                }
             }
         }
         finishAndRemoveTask()

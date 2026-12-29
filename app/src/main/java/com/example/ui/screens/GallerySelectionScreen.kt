@@ -8,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,15 +32,19 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +58,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -61,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,9 +90,13 @@ import com.example.DefaultPickerPreference
 import com.example.GalleryMedia
 import com.example.MediaPickerApp
 import com.example.R
+import com.example.SavedMarkedSession
 import com.example.extractUrisFromPickerResult
 import com.example.queryGalleryPickerApps
 import com.example.ui.components.GalleryAppPickerSheet
+import com.example.ui.components.MarkedMediaReviewSheet
+import com.example.ui.components.PdfThumbnail
+import com.example.ui.components.SavedMarkedListsSheet
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -104,6 +115,16 @@ fun GallerySelectionScreen(
     showLockscreenNotifWarning: Boolean = false,
     onDismissLockscreenNotifWarning: () -> Unit = {},
     onOpenLockscreenNotificationSettings: () -> Unit = {},
+    markedIds: Set<String> = emptySet(),
+    savedSessions: List<SavedMarkedSession> = emptyList(),
+    autoOpenMarkedReview: Boolean = false,
+    onAutoOpenMarkedReviewConsumed: () -> Unit = {},
+    onToggleMark: (String) -> Unit = {},
+    onClearMarked: () -> Unit = {},
+    onSaveMarkedSession: () -> Unit = {},
+    onOpenSavedSession: (SavedMarkedSession) -> Unit = {},
+    onDeleteSavedSession: (String) -> Unit = {},
+    onShareMedia: (List<GalleryMedia>) -> Unit = {},
     onAddImages: (List<Uri>) -> Unit,
     onMediaPickerLaunching: () -> Unit = {},
     onMediaPickerFinished: () -> Unit = {},
@@ -137,6 +158,26 @@ fun GallerySelectionScreen(
             }
         }
     )
+
+    val pdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris ->
+            onMediaPickerFinished()
+            if (uris.isNotEmpty()) {
+                onAddImages(uris)
+            }
+        }
+    )
+
+    val launchPdfPicker = {
+        onMediaPickerLaunching()
+        try {
+            pdfPickerLauncher.launch(arrayOf("application/pdf"))
+        } catch (e: Exception) {
+            e.printStackTrace()
+            onMediaPickerFinished()
+        }
+    }
 
     val launchSystemPhotoPicker = {
         onMediaPickerLaunching()
@@ -178,8 +219,142 @@ fun GallerySelectionScreen(
     }
 
     val selectedCount = images.count { it.isSelected }
+    val markedItems = remember(images, markedIds) {
+        images.filter { it.id in markedIds }
+    }
     var showMenu by remember { mutableStateOf(false) }
     var showLockscreenNotifDialog by remember { mutableStateOf(false) }
+    var showMarkedReviewSheet by remember { mutableStateOf(false) }
+    var showSavedChecksSheet by remember { mutableStateOf(false) }
+    var pendingDeleteMediaIds by remember { mutableStateOf<List<String>?>(null) }
+    var showClearMarkedConfirmDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(autoOpenMarkedReview) {
+        if (autoOpenMarkedReview) {
+            if (markedItems.isNotEmpty()) {
+                showMarkedReviewSheet = true
+            }
+            onAutoOpenMarkedReviewConsumed()
+        }
+    }
+
+    if (showSavedChecksSheet) {
+        SavedMarkedListsSheet(
+            sessions = savedSessions,
+            allMedia = images,
+            onOpenSession = { session ->
+                showSavedChecksSheet = false
+                onOpenSavedSession(session)
+                showMarkedReviewSheet = true
+            },
+            onShareSession = { items ->
+                showSavedChecksSheet = false
+                onShareMedia(items)
+            },
+            onDeleteSession = onDeleteSavedSession,
+            onDismiss = { showSavedChecksSheet = false }
+        )
+    }
+
+    if (showMarkedReviewSheet) {
+        MarkedMediaReviewSheet(
+            markedItems = markedItems,
+            onToggleMark = onToggleMark,
+            onShareMarked = {
+                showMarkedReviewSheet = false
+                onShareMedia(markedItems)
+            },
+            onClearAll = {
+                showMarkedReviewSheet = false
+                onClearMarked()
+            },
+            onDismiss = { showMarkedReviewSheet = false }
+        )
+    }
+
+    pendingDeleteMediaIds?.let { targetIds ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteMediaIds = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text(stringResource(R.string.delete_media_dialog_title))
+            },
+            text = {
+                Text(stringResource(R.string.delete_media_dialog_desc, targetIds.size))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteMediaIds = null
+                        onDeleteImages(targetIds)
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_media_button")
+                ) {
+                    Text(stringResource(R.string.confirm_delete_button))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteMediaIds = null },
+                    modifier = Modifier.testTag("cancel_delete_media_button")
+                ) {
+                    Text(stringResource(R.string.cancel_button))
+                }
+            },
+            modifier = Modifier.testTag("delete_media_confirm_dialog")
+        )
+    }
+
+    if (showClearMarkedConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearMarkedConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text(stringResource(R.string.clear_marked_dialog_title))
+            },
+            text = {
+                Text(stringResource(R.string.clear_marked_dialog_desc, markedItems.size))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearMarkedConfirmDialog = false
+                        onClearMarked()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("confirm_clear_marked_banner_button")
+                ) {
+                    Text(stringResource(R.string.confirm_clear_button))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearMarkedConfirmDialog = false },
+                    modifier = Modifier.testTag("cancel_clear_marked_banner_button")
+                ) {
+                    Text(stringResource(R.string.cancel_button))
+                }
+            },
+            modifier = Modifier.testTag("clear_marked_banner_confirm_dialog")
+        )
+    }
 
     if (showLockscreenNotifDialog) {
         AlertDialog(
@@ -258,6 +433,10 @@ fun GallerySelectionScreen(
                     ).show()
                 }
                 launchSystemPhotoPicker()
+            },
+            onLaunchPdfPicker = {
+                showPickerSheet = false
+                launchPdfPicker()
             },
             onDismiss = { showPickerSheet = false }
         )
@@ -380,6 +559,28 @@ fun GallerySelectionScreen(
                             HorizontalDivider()
 
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_add_pdf)) },
+                                onClick = {
+                                    showMenu = false
+                                    launchPdfPicker()
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+                                },
+                                modifier = Modifier.testTag("menu_add_pdf")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_saved_checks)) },
+                                onClick = {
+                                    showMenu = false
+                                    showSavedChecksSheet = true
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Bookmark, contentDescription = null)
+                                },
+                                modifier = Modifier.testTag("menu_saved_checks")
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_select_all)) },
                                 onClick = {
                                     showMenu = false
@@ -391,14 +592,29 @@ fun GallerySelectionScreen(
                             )
                             if (selectedCount > 0) {
                                 DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_share_selected)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onShareMedia(images.filter { it.isSelected })
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Share, contentDescription = null)
+                                    },
+                                    modifier = Modifier.testTag("menu_share_selected")
+                                )
+                                DropdownMenuItem(
                                     text = { Text(stringResource(R.string.menu_delete_selected)) },
                                     onClick = {
                                         showMenu = false
-                                        onDeleteImages(images.filter { it.isSelected }.map { it.id })
+                                        val ids = images.filter { it.isSelected }.map { it.id }
+                                        if (ids.isNotEmpty()) {
+                                            pendingDeleteMediaIds = ids
+                                        }
                                     },
                                     leadingIcon = {
                                         Icon(Icons.Default.Delete, contentDescription = null)
-                                    }
+                                    },
+                                    modifier = Modifier.testTag("menu_delete_selected")
                                 )
                             }
                         }
@@ -528,6 +744,129 @@ fun GallerySelectionScreen(
                 }
             }
 
+            if (markedItems.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("marked_review_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.marked_banner_title, markedItems.size),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.marked_banner_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = { showClearMarkedConfirmDialog = true },
+                                modifier = Modifier.testTag("clear_marked_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.marked_clear_action),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            TextButton(
+                                onClick = onSaveMarkedSession,
+                                modifier = Modifier.testTag("save_marked_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.save_current_checks),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            TextButton(
+                                onClick = { showMarkedReviewSheet = true },
+                                modifier = Modifier.testTag("open_marked_review_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.marked_review_action),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (savedSessions.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showSavedChecksSheet = true }
+                        .testTag("saved_checks_shortcut_card")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bookmark,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.saved_checks_banner_title, savedSessions.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.saved_checks_banner_action),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
             if (images.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -536,38 +875,55 @@ fun GallerySelectionScreen(
                         .padding(16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.empty_gallery_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.empty_gallery_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.outline,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Button(
-                        onClick = launchMediaPicker,
-                        modifier = Modifier.testTag("add_images_button_empty")
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = stringResource(R.string.cd_add_images)
+                        Text(
+                            text = stringResource(R.string.empty_gallery_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.outline
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.add_images_button))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.empty_gallery_subtitle_with_pdf),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.outline,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Button(
+                            onClick = launchMediaPicker,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("add_images_button_empty")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = stringResource(R.string.cd_add_images)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.add_images_button))
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = launchPdfPicker,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("add_pdf_button_empty")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureAsPdf,
+                                contentDescription = stringResource(R.string.cd_pdf),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.add_pdf_button))
+                        }
                     }
                 }
-            }
-        } else {
+            } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 modifier = Modifier
@@ -587,24 +943,78 @@ fun GallerySelectionScreen(
                                 onLongClick = { onToggleSelection(image.id) }
                             )
                     ) {
-                        AsyncImage(
-                            model = image.uri,
-                            contentDescription = "Gallery Image Preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        if (image.isVideo) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = stringResource(R.string.cd_video),
-                                tint = Color.White,
+                        if (image.isPdf) {
+                            PdfThumbnail(
+                                uri = image.uri,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
-                                    .padding(4.dp)
-                                    .size(24.dp)
-                                    .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                                    .fillMaxWidth()
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureAsPdf,
+                                    contentDescription = stringResource(R.string.cd_pdf),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = image.displayName?.removeSuffix(".pdf")?.removeSuffix(".PDF")
+                                        ?.ifBlank { null }
+                                        ?: stringResource(R.string.pdf_default_name),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        } else {
+                            AsyncImage(
+                                model = image.uri,
+                                contentDescription = "Gallery Image Preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
+
+                            if (image.isVideo) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = stringResource(R.string.cd_video),
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(4.dp)
+                                        .size(24.dp)
+                                        .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                                )
+                            }
+                        }
+
+                        if (image.id in markedIds) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(bottom = if (image.isPdf) 22.dp else 4.dp, end = 4.dp)
+                                    .size(22.dp)
+                                    .testTag("grid_marked_badge_${image.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = stringResource(R.string.cd_marked_badge),
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
                         }
 
                         // Selection overlay

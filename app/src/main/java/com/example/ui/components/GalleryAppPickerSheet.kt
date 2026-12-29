@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +67,7 @@ import com.example.MediaPickerApp
 import com.example.R
 
 private const val SYSTEM_PHOTO_PICKER_KEY = "system:photo_picker"
+private const val PDF_PICKER_KEY = "system:pdf_picker"
 private const val GRID_COLUMNS = 4
 
 private sealed interface PickerGridEntry {
@@ -79,6 +81,10 @@ private sealed interface PickerGridEntry {
         override val key: String = SYSTEM_PHOTO_PICKER_KEY
     }
 
+    data object PdfPicker : PickerGridEntry {
+        override val key: String = PDF_PICKER_KEY
+    }
+
     data object OtherAppsFolder : PickerGridEntry {
         override val key: String = "folder:other_apps"
     }
@@ -90,6 +96,7 @@ fun GalleryAppPickerSheet(
     apps: List<MediaPickerApp>,
     onLaunchApp: (app: MediaPickerApp, saveAsDefault: Boolean) -> Unit,
     onLaunchSystemPhotoPicker: (saveAsDefault: Boolean) -> Unit,
+    onLaunchPdfPicker: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -104,6 +111,7 @@ fun GalleryAppPickerSheet(
         buildList {
             galleryApps.forEach { add(PickerGridEntry.AppEntry(it)) }
             add(PickerGridEntry.SystemPhotoPicker)
+            add(PickerGridEntry.PdfPicker)
             if (otherApps.isNotEmpty()) {
                 add(PickerGridEntry.OtherAppsFolder)
             }
@@ -129,6 +137,9 @@ fun GalleryAppPickerSheet(
             PickerGridEntry.OtherAppsFolder -> {
                 selectedKey = null
                 showOtherApps = true
+            }
+            PickerGridEntry.PdfPicker -> {
+                onLaunchPdfPicker()
             }
             else -> {
                 if (selectedKey == entry.key) {
@@ -260,6 +271,17 @@ fun GalleryAppPickerSheet(
                                                 iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                                                 isSelected = isSelected,
                                                 testTag = "picker_system_photo_picker_tile",
+                                                onClick = { handleEntryTap(entry) }
+                                            )
+                                        }
+                                        PickerGridEntry.PdfPicker -> {
+                                            PickerSpecialTile(
+                                                icon = Icons.Default.PictureAsPdf,
+                                                label = stringResource(R.string.picker_add_pdf_short),
+                                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                                iconTint = MaterialTheme.colorScheme.onErrorContainer,
+                                                isSelected = false,
+                                                testTag = "picker_pdf_tile",
                                                 onClick = { handleEntryTap(entry) }
                                             )
                                         }
