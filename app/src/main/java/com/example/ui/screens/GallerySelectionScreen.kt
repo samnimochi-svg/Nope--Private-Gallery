@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,6 +101,9 @@ fun GallerySelectionScreen(
     onSaveDefaultPicker: (DefaultPickerPreference) -> Unit = {},
     muteNotifications: Boolean = false,
     onToggleMuteNotifications: () -> Unit = {},
+    showLockscreenNotifWarning: Boolean = false,
+    onDismissLockscreenNotifWarning: () -> Unit = {},
+    onOpenLockscreenNotificationSettings: () -> Unit = {},
     onAddImages: (List<Uri>) -> Unit,
     onMediaPickerLaunching: () -> Unit = {},
     onMediaPickerFinished: () -> Unit = {},
@@ -172,6 +179,45 @@ fun GallerySelectionScreen(
 
     val selectedCount = images.count { it.isSelected }
     var showMenu by remember { mutableStateOf(false) }
+    var showLockscreenNotifDialog by remember { mutableStateOf(false) }
+
+    if (showLockscreenNotifDialog) {
+        AlertDialog(
+            onDismissRequest = { showLockscreenNotifDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.NotificationsOff,
+                    contentDescription = null
+                )
+            },
+            title = {
+                Text(stringResource(R.string.lockscreen_notif_dialog_title))
+            },
+            text = {
+                Text(stringResource(R.string.lockscreen_notif_dialog_desc))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLockscreenNotifDialog = false
+                        onOpenLockscreenNotificationSettings()
+                    },
+                    modifier = Modifier.testTag("open_lockscreen_notif_settings_button")
+                ) {
+                    Text(stringResource(R.string.open_settings_button))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLockscreenNotifDialog = false },
+                    modifier = Modifier.testTag("close_lockscreen_notif_dialog_button")
+                ) {
+                    Text(stringResource(R.string.close_button))
+                }
+            },
+            modifier = Modifier.testTag("lockscreen_notif_dialog")
+        )
+    }
 
     if (showPickerSheet) {
         val pickerApps = remember(showPickerSheet) {
@@ -292,6 +338,17 @@ fun GallerySelectionScreen(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.menu_lockscreen_notification_settings)) },
+                                onClick = {
+                                    showMenu = false
+                                    showLockscreenNotifDialog = true
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.NotificationsOff, contentDescription = null)
+                                },
+                                modifier = Modifier.testTag("menu_lockscreen_notification_settings")
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_change_picker_app)) },
                                 onClick = {
                                     showMenu = false
@@ -403,14 +460,82 @@ fun GallerySelectionScreen(
             }
         }
     ) { innerPadding ->
-        if (images.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            if (showLockscreenNotifWarning) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("gallery_lockscreen_notif_warning")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.lockscreen_notif_warning_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.lockscreen_notif_warning_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = onDismissLockscreenNotifWarning,
+                                modifier = Modifier.testTag("banner_dismiss_lockscreen_notif_warning_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.close_button),
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenLockscreenNotificationSettings,
+                                modifier = Modifier.testTag("banner_open_lockscreen_notif_settings_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.open_settings_button),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (images.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -446,8 +571,8 @@ fun GallerySelectionScreen(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -510,6 +635,7 @@ fun GallerySelectionScreen(
                     }
                 }
             }
+        }
         }
     }
 }

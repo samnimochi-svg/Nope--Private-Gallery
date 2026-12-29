@@ -33,10 +33,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -84,6 +87,8 @@ class MainActivity : FragmentActivity() {
     private lateinit var dnd: DndController
     private var isAuthenticating = false
     private var muteNotifications by mutableStateOf(false)
+    private var lockscreenNotifExposed by mutableStateOf(false)
+    private var dismissLockscreenNotifWarning by mutableStateOf(false)
     private var pendingAuthSuccess: (() -> Unit)? = null
     private var pendingAuthCancel: (() -> Unit)? = null
 
@@ -139,6 +144,7 @@ class MainActivity : FragmentActivity() {
 
         dnd = DndController(this)
         muteNotifications = dnd.isEnabledBySetting
+        refreshLockscreenNotificationStatus()
         // 前回、強制終了などで戻せなかった場合の後始末
         if (!viewModel.isSecureModeActive) dnd.disable()
 
@@ -216,6 +222,7 @@ class MainActivity : FragmentActivity() {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .widthIn(max = 480.dp)
+                                    .verticalScroll(rememberScrollState())
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.ic_nope_icon),
@@ -287,6 +294,42 @@ class MainActivity : FragmentActivity() {
                                         )
                                     }
                                 }
+                                if (lockscreenNotifExposed) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Card(
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.errorContainer
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("startup_lockscreen_notif_warning")
+                                    ) {
+                                        Column(modifier = Modifier.padding(16.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Default.NotificationsOff,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = stringResource(R.string.lockscreen_notif_warning_title),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.lockscreen_notif_warning_desc),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         LaunchedEffect(Unit) {
@@ -340,6 +383,9 @@ class MainActivity : FragmentActivity() {
                             },
                             muteNotifications = muteNotifications,
                             onToggleMuteNotifications = { toggleMuteNotifications() },
+                            showLockscreenNotifWarning = lockscreenNotifExposed && !dismissLockscreenNotifWarning,
+                            onDismissLockscreenNotifWarning = { dismissLockscreenNotifWarning = true },
+                            onOpenLockscreenNotificationSettings = { openLockscreenNotificationSettings() },
                             onSaveDefaultPicker = { pref ->
                                 viewModel.defaultPicker = pref
                                 val editor = getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
@@ -426,6 +472,7 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         viewModel.isPickingMedia = false
         viewModel.isAppPinned = checkIsAppPinned()
+        refreshLockscreenNotificationStatus()
         if (viewModel.isSecureModeActive) {
             startPinning()
         }
@@ -546,6 +593,32 @@ class MainActivity : FragmentActivity() {
                 viewModel.isPickingMedia = false
                 e.printStackTrace()
             }
+        }
+    }
+
+    private fun openLockscreenNotificationSettings() {
+        val candidates = listOf(
+            Intent("android.settings.NOTIFICATION_SETTINGS"),
+            Intent("android.settings.LOCKSCREEN_SETTINGS"),
+            Intent(Settings.ACTION_SECURITY_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS)
+        )
+        viewModel.isPickingMedia = true // 設定画面から戻っても再認証にしない
+        for (intent in candidates) {
+            val launched = runCatching {
+                startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (launched) return
+        }
+        viewModel.isPickingMedia = false
+    }
+
+    private fun refreshLockscreenNotificationStatus() {
+        val exposed = checkLockscreenNotificationStatus(this) == LockscreenNotificationStatus.CONTENT_VISIBLE
+        lockscreenNotifExposed = exposed
+        if (!exposed) {
+            dismissLockscreenNotifWarning = false
         }
     }
 

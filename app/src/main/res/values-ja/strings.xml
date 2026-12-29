@@ -48,4 +48,11 @@
     <string name="unpinned_retry_button">アプリを固定する</string>
     <string name="menu_mute_notifications">表示中は通知をミュート</string>
     <string name="dnd_access_needed">このアプリに「サイレントモードへのアクセス」を許可してください</string>
+    <string name="menu_lockscreen_notification_settings">ロック画面の通知設定</string>
+    <string name="lockscreen_notif_dialog_title">ロック画面の通知を隠すおすすめ設定</string>
+    <string name="lockscreen_notif_dialog_desc">電源ボタンで終了したあと、ロック画面に他アプリの通知が表示される場合があります。\n\nプライバシー保護のため、端末設定の「ロック画面の通知」で「内容を非表示」または「非表示」に設定することをおすすめします。</string>
+    <string name="open_settings_button">設定を開く</string>
+    <string name="close_button">閉じる</string>
+    <string name="lockscreen_notif_warning_title">ロック画面に通知の内容が表示されます</string>
+    <string name="lockscreen_notif_warning_desc">電源ボタンで終了したあと、他アプリの通知内容が見える状態です。「内容を非表示」または「非表示」に設定することをおすすめします。</string>
 </resources>

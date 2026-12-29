@@ -48,4 +48,11 @@
     <string name="unpinned_retry_button">Pin app</string>
     <string name="menu_mute_notifications">Mute notifications while viewing</string>
     <string name="dnd_access_needed">Allow Do Not Disturb access for this app</string>
+    <string name="menu_lockscreen_notification_settings">Lock screen notification settings</string>
+    <string name="lockscreen_notif_dialog_title">Recommended: Hide lock screen notifications</string>
+    <string name="lockscreen_notif_dialog_desc">After turning off the screen with the power button, notifications from other apps may still appear on the lock screen.\n\nFor stronger privacy, we recommend opening device settings and setting \"Lock screen notifications\" to \"Hide content\" or \"Don\'t show\".</string>
+    <string name="open_settings_button">Open settings</string>
+    <string name="close_button">Close</string>
+    <string name="lockscreen_notif_warning_title">Lock screen shows notification content</string>
+    <string name="lockscreen_notif_warning_desc">After turning off the screen with the power button, notification previews from other apps may be visible. We recommend setting it to \"Hide content\" or \"Don\'t show\".</string>
 </resources>
