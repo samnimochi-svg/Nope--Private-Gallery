@@ -219,7 +219,12 @@ fun SavedMarkedListsSheet(
                                                 .background(Color.Black.copy(alpha = 0.1f)),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            if (media.isPdf) {
+                                            if (media.isText || media.isWord || media.isExcel || media.isSlides) {
+                                                TextFileThumbnail(
+                                                    uri = media.uri,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else if (media.isPdf) {
                                                 PdfThumbnail(
                                                     uri = media.uri,
                                                     maxWidthPx = 180,

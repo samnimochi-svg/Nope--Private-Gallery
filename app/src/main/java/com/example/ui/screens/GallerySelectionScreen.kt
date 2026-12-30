@@ -86,7 +86,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.DOCX_MIME_TYPE
 import com.example.DefaultPickerPreference
+import com.example.PPSX_MIME_TYPE
+import com.example.PPTM_MIME_TYPE
+import com.example.PPTX_MIME_TYPE
+import com.example.XLSM_MIME_TYPE
+import com.example.XLSX_MIME_TYPE
 import com.example.GalleryMedia
 import com.example.MediaPickerApp
 import com.example.R
@@ -96,6 +102,7 @@ import com.example.queryGalleryPickerApps
 import com.example.ui.components.GalleryAppPickerSheet
 import com.example.ui.components.MarkedMediaReviewSheet
 import com.example.ui.components.PdfThumbnail
+import com.example.ui.components.TextFileThumbnail
 import com.example.ui.components.SavedMarkedListsSheet
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -173,7 +180,26 @@ fun GallerySelectionScreen(
     val launchPdfPicker = {
         onMediaPickerLaunching()
         try {
-            pdfPickerLauncher.launch(arrayOf("application/pdf"))
+            pdfPickerLauncher.launch(
+                arrayOf(
+                    "application/pdf",
+                    DOCX_MIME_TYPE,
+                    XLSX_MIME_TYPE,
+                    XLSM_MIME_TYPE,
+                    PPTX_MIME_TYPE,
+                    PPSX_MIME_TYPE,
+                    PPTM_MIME_TYPE,
+                    "text/plain",
+                    "text/csv",
+                    "text/comma-separated-values",
+                    "text/tab-separated-values",
+                    "text/markdown",
+                    "text/x-markdown",
+                    // 端末によって CSV や Markdown がこの種類になる（取り込み時に拡張子で判定）
+                    "application/vnd.ms-excel",
+                    "application/octet-stream"
+                )
+            )
         } catch (e: Exception) {
             e.printStackTrace()
             onMediaPickerFinished()
@@ -935,8 +961,52 @@ fun GallerySelectionScreen(
                     }
                 }
             } else {
+            // よく使う操作は画面上にも出す
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                val selected = gridImages.filter { it.isSelected }
+                val allSelected = selected.size == gridImages.size
+                val compact = PaddingValues(horizontal = 4.dp)
+                OutlinedButton(
+                    onClick = {
+                        gridImages.filter { it.isSelected == allSelected }.forEach { onToggleSelection(it.id) }
+                    },
+                    contentPadding = compact,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        stringResource(if (allSelected) R.string.btn_deselect_all else R.string.menu_select_all),
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onShareMedia(selected) },
+                    enabled = selected.isNotEmpty(),
+                    contentPadding = compact,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.btn_share), maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { pendingDeleteMediaIds = selected.map { it.id } },
+                    enabled = selected.isNotEmpty(),
+                    contentPadding = compact,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.btn_delete), maxLines = 1)
+                }
+            }
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                // 画面幅に応じて列数を増やす（スマホ縦は3列、タブレットや折りたたみを開いた時は5列以上）
+                columns = GridCells.Adaptive(minSize = 112.dp),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -945,16 +1015,34 @@ fun GallerySelectionScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 items(gridImages, key = { it.id }) { image ->
+                    var showItemMenu by remember { mutableStateOf(false) }
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(8.dp))
                             .combinedClickable(
                                 onClick = { onToggleSelection(image.id) },
-                                onLongClick = { onToggleSelection(image.id) }
+                                onLongClick = { showItemMenu = true }
                             )
                     ) {
-                        if (image.isPdf) {
+                        if (image.isText || image.isWord || image.isExcel || image.isSlides) {
+                            TextFileThumbnail(
+                                uri = image.uri,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Text(
+                                text = image.displayName ?: stringResource(R.string.text_default_name),
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        } else if (image.isPdf) {
                             PdfThumbnail(
                                 uri = image.uri,
                                 modifier = Modifier.fillMaxSize()
@@ -1013,7 +1101,7 @@ fun GallerySelectionScreen(
                                 shape = CircleShape,
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .padding(bottom = if (image.isPdf) 22.dp else 4.dp, end = 4.dp)
+                                    .padding(bottom = if (image.isPdf || image.isText || image.isWord || image.isExcel || image.isSlides) 22.dp else 4.dp, end = 4.dp)
                                     .size(22.dp)
                                     .testTag("grid_marked_badge_${image.id}")
                             ) {
@@ -1026,6 +1114,25 @@ fun GallerySelectionScreen(
                                     )
                                 }
                             }
+                        }
+
+                        // 長押しメニュー
+                        DropdownMenu(expanded = showItemMenu, onDismissRequest = { showItemMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.btn_toggle_selection)) },
+                                leadingIcon = { Icon(Icons.Default.SelectAll, contentDescription = null) },
+                                onClick = { showItemMenu = false; onToggleSelection(image.id) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.btn_share)) },
+                                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                onClick = { showItemMenu = false; onShareMedia(listOf(image)) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.btn_delete)) },
+                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                onClick = { showItemMenu = false; pendingDeleteMediaIds = listOf(image.id) }
+                            )
                         }
 
                         // Selection overlay

@@ -9,7 +9,7 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 /**
- * Shares one or more private history media items (images, videos, PDFs) via the system share sheet
+ * Shares one or more private history media items (images, videos, PDFs, text and Office files) via the system share sheet
  * using temporary read-only FileProvider URIs scoped strictly to files/history/.
  * Returns true if the chooser activity was started successfully.
  */
@@ -76,6 +76,23 @@ private fun resolveShareUri(context: Context, authority: String, uri: Uri): Uri?
 private fun mimeTypeFor(media: GalleryMedia): String {
     val ext = media.uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
     return when {
+        media.isText -> when (ext) {
+            "csv" -> "text/csv"
+            "tsv" -> "text/tab-separated-values"
+            "md" -> "text/markdown"
+            else -> "text/plain"
+        }
+        media.isWord -> DOCX_MIME_TYPE
+        media.isExcel -> when (ext) {
+            "xls" -> XLS_MIME_TYPE
+            "xlsm" -> XLSM_MIME_TYPE
+            else -> XLSX_MIME_TYPE
+        }
+        media.isSlides -> when (ext) {
+            "ppsx" -> PPSX_MIME_TYPE
+            "pptm" -> PPTM_MIME_TYPE
+            else -> PPTX_MIME_TYPE
+        }
         media.isPdf || ext == "pdf" -> "application/pdf"
         media.isVideo -> when (ext) {
             "webm" -> "video/webm"

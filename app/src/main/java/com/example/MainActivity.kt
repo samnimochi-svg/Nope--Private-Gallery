@@ -416,9 +416,6 @@ class MainActivity : FragmentActivity() {
                                     .edit()
                                     .putBoolean("keepHistory", viewModel.keepHistory)
                                     .apply()
-                                if (!viewModel.keepHistory) {
-                                    hideFromTopHistory(getProtectedMediaIds())
-                                }
                             },
                             onToggleUseDeviceCredentialOnly = {
                                 viewModel.useDeviceCredentialOnly = !viewModel.useDeviceCredentialOnly
@@ -607,6 +604,15 @@ class MainActivity : FragmentActivity() {
                 persistCurrentMarksAsSession(showToast = false)
             }
             dnd.disable()
+            // 「履歴を残す」がオフなら、アプリ終了時に選択ファイルを削除する
+            // （チェックを保存したファイルは従来どおり残す。強制終了時は次回起動時に削除）
+            if (!viewModel.keepHistory) {
+                val protectedIds = getProtectedMediaIds()
+                val removableIds = viewModel.galleryImages.map { it.id }.filterNot { it in protectedIds }
+                if (removableIds.isNotEmpty()) {
+                    kotlinx.coroutines.runBlocking { mediaRepository.deleteMedia(removableIds) }
+                }
+            }
         }
         try {
             unregisterReceiver(screenStateReceiver)
@@ -659,7 +665,11 @@ class MainActivity : FragmentActivity() {
                 mimeType?.startsWith("image/") == true ||
                     mimeType?.startsWith("video/") == true ||
                     mimeType == "application/pdf" ||
-                    uriLower.endsWith(".pdf")
+                    uriLower.endsWith(".pdf") ||
+                    textExtensionFor(mimeType, uri.lastPathSegment) != null ||
+                    isDocxFile(mimeType, uri.lastPathSegment) ||
+                    excelExtensionFor(mimeType, uri.lastPathSegment) != null ||
+                    slideExtensionFor(mimeType, uri.lastPathSegment) != null
             }.distinct()
 
             if (uniqueUris.isNotEmpty()) {
@@ -812,19 +822,6 @@ class MainActivity : FragmentActivity() {
             val item = viewModel.galleryImages[i]
             if (item.id in ids && item.isSelected) {
                 viewModel.galleryImages[i] = item.copy(isSelected = false)
-            }
-        }
-    }
-
-    private fun applyHistoryRetentionAfterViewing() {
-        val protectedIds = getProtectedMediaIds()
-        hideFromTopHistory(protectedIds)
-        val removableIds = viewModel.galleryImages.map { it.id }.filterNot { it in protectedIds }
-        if (removableIds.isNotEmpty()) {
-            lifecycleScope.launch {
-                mediaRepository.deleteMedia(removableIds)
-                viewModel.galleryImages.removeAll { it.id in removableIds }
-                viewModel.hiddenFromHistoryIds.removeAll { it in removableIds }
             }
         }
     }
@@ -1089,10 +1086,6 @@ class MainActivity : FragmentActivity() {
         viewModel.pendingStartSecureFromShare = false
         viewModel.secureImages.clear()
         dnd.disable()
-        if (!viewModel.keepHistory) {
-            // Keep checked/saved media files only for saved check lists, not as top-screen history
-            applyHistoryRetentionAfterViewing()
-        }
         if (lockApp) {
             viewModel.isAppUnlocked = false
             viewModel.wasLockedByScreenOff = isDeviceSecure()

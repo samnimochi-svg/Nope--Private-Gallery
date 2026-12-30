@@ -1,8 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -25,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
@@ -35,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -52,22 +61,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.GalleryMedia
 import com.example.R
 import com.example.formatFileSize
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MarkedMediaReviewSheet(
     markedItems: List<GalleryMedia>,
@@ -83,6 +99,20 @@ fun MarkedMediaReviewSheet(
     val selectedItems = markedItems.filter { it.id !in excludedIds }
     val selectedTotalBytes = selectedItems.sumOf { it.sizeBytes }
     val allTotalBytes = markedItems.sumOf { it.sizeBytes }
+
+    // 長押しで中身を確認しているファイル
+    var previewItem by remember(markedItems) { mutableStateOf<GalleryMedia?>(null) }
+
+    previewItem?.let { item ->
+        MarkedItemPreviewDialog(
+            item = item,
+            isExcluded = item.id in excludedIds,
+            onToggleExcluded = {
+                if (!excludedIds.remove(item.id)) excludedIds.add(item.id)
+            },
+            onDismiss = { previewItem = null }
+        )
+    }
 
     if (showClearConfirmDialog && onClearAll != null) {
         AlertDialog(
@@ -226,17 +256,28 @@ fun MarkedMediaReviewSheet(
                                     },
                                     shape = RoundedCornerShape(10.dp)
                                 )
-                                .clickable {
-                                    if (isExcluded) {
-                                        excludedIds.remove(item.id)
-                                    } else {
-                                        excludedIds.add(item.id)
-                                    }
-                                }
+                                // タップで選択の切替、長押しで中身を表示
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isExcluded) {
+                                            excludedIds.remove(item.id)
+                                        } else {
+                                            excludedIds.add(item.id)
+                                        }
+                                    },
+                                    onLongClick = { previewItem = item }
+                                )
                                 .semantics { selected = !isExcluded }
                                 .testTag("marked_review_item_${item.id}")
                         ) {
-                            if (item.isPdf) {
+                            if (item.isText || item.isWord || item.isExcel || item.isSlides) {
+                                TextFileThumbnail(
+                                    uri = item.uri,
+                                    modifier = Modifier.fillMaxSize(),
+                                    // 左上のファイルサイズ表示の下に形式を出す
+                                    badgeTopPadding = 28.dp
+                                )
+                            } else if (item.isPdf) {
                                 PdfThumbnail(
                                     uri = item.uri,
                                     modifier = Modifier.fillMaxSize()
@@ -409,6 +450,163 @@ fun MarkedMediaReviewSheet(
                         text = stringResource(R.string.marked_share_button, selectedItems.size),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 確認画面の上に全画面で重ねる閲覧専用プレビュー。スクリーンショット禁止は元の画面から引き継ぐ。 */
+@Composable
+private fun MarkedItemPreviewDialog(
+    item: GalleryMedia,
+    isExcluded: Boolean,
+    onToggleExcluded: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var controlsVisible by remember(item.id) { mutableStateOf(true) }
+    var singlePage by remember(item.id) { mutableStateOf(false) }
+    val toggleControls = { controlsVisible = !controlsVisible }
+    val documentOptions = DocumentOptions(
+        singlePage = singlePage && !item.isExcel,
+        onToggleMode = { singlePage = !singlePage },
+        showLock = false,
+        locked = false,
+        onToggleLock = {},
+        showModeToggle = !item.isExcel
+    )
+
+    // 相手に渡してはいけない画面だと分かるよう、外枠をゆっくり点滅させる
+    val borderAlpha = rememberInfiniteTransition(label = "previewWarning").animateFloat(
+        initialValue = 1f,
+        targetValue = 0.2f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 700), RepeatMode.Reverse),
+        label = "previewWarningAlpha"
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                // 中身の上に重ねて描く。描画だけなのでタッチ操作は妨げない
+                .drawWithContent {
+                    drawContent()
+                    val stroke = 6.dp.toPx()
+                    drawRect(
+                        color = Color(0xFFFFD600),
+                        topLeft = Offset(stroke / 2, stroke / 2),
+                        size = Size(size.width - stroke, size.height - stroke),
+                        alpha = borderAlpha.value,
+                        style = Stroke(width = stroke)
+                    )
+                }
+                // 動画などが枠に重ならないよう、内側に寄せる
+                .padding(6.dp)
+                .testTag("marked_item_preview")
+        ) {
+            // 操作ボタンを消しても常に見えるよう、注意文言は最上部に固定する
+            Text(
+                text = stringResource(R.string.marked_preview_warning),
+                color = Color.Black,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFFFD600))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("marked_preview_warning")
+            )
+
+            // ビューア内の操作ボタンと重ならないよう、閉じる操作は上の帯に置く
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.close_button),
+                        tint = Color.White
+                    )
+                }
+                Text(
+                    text = item.displayName.orEmpty(),
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onToggleExcluded) {
+                    Icon(
+                        imageVector = if (isExcluded) {
+                            Icons.Outlined.CheckCircle
+                        } else {
+                            Icons.Filled.CheckCircle
+                        },
+                        contentDescription = stringResource(
+                            if (isExcluded) R.string.marked_excluded_label else R.string.cd_marked_badge
+                        ),
+                        tint = if (isExcluded) Color.White else MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when {
+                    item.isText -> SecureTextViewer(
+                        uri = item.uri,
+                        onToggleControls = toggleControls,
+                        controlsVisible = controlsVisible,
+                        options = documentOptions,
+                        bottomOverlayPaddingDp = 16
+                    )
+                    item.isWord || item.isExcel || item.isSlides -> SecureDocxViewer(
+                        uri = item.uri,
+                        onToggleControls = toggleControls,
+                        onZoomStateChanged = {},
+                        options = documentOptions,
+                        controlsVisible = controlsVisible,
+                        bottomOverlayPaddingDp = 16
+                    )
+                    item.isPdf -> SecurePdfViewer(
+                        uri = item.uri,
+                        isActive = true,
+                        onZoomStateChanged = {},
+                        isSinglePageMode = singlePage,
+                        onToggleSinglePageMode = { singlePage = !singlePage },
+                        controlsVisible = controlsVisible,
+                        onToggleControls = toggleControls,
+                        bottomOverlayPaddingDp = 16
+                    )
+                    item.isVideo -> SecureVideoPlayer(
+                        uri = item.uri,
+                        isActive = true,
+                        controlsVisible = controlsVisible,
+                        onToggleControls = toggleControls,
+                        bottomOverlayPaddingDp = 16
+                    )
+                    else -> ZoomableSecureImage(
+                        uri = item.uri,
+                        onZoomStateChanged = {},
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }

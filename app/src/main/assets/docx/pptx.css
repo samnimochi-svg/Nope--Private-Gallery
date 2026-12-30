@@ -1,0 +1,11 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #121212;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#container { width: 960px; margin: 8px; }
+/* スライド内のリンクや動画は操作させない */
+a, video, audio { pointer-events: none; }

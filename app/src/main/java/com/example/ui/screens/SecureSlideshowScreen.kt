@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PushPin
@@ -81,7 +82,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.GalleryMedia
 import com.example.R
+import com.example.ui.components.DocumentOptions
+import kotlin.math.abs
+import com.example.ui.components.TextFileThumbnail
+import com.example.ui.components.PdfThumbnail
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import com.example.ui.components.SecureDocxViewer
 import com.example.ui.components.SecurePdfViewer
+import com.example.ui.components.SecureTextViewer
 import com.example.ui.components.SecureVideoPlayer
 import com.example.ui.components.ZoomableSecureImage
 import com.example.ui.theme.AlertRed
@@ -154,7 +168,9 @@ fun SecureSlideshowScreen(
     val isHorizontalLockApplicable = imageUris.size > 1 && currentMedia?.isPdf == true && currentPdfPageCount > 1
     val isHorizontalSwipeBlocked = isCurrentItemZoomed ||
         isPdfVerticalScrollActive ||
-        (isHorizontalLockApplicable && isPdfFileSwitchLocked)
+        (isHorizontalLockApplicable && isPdfFileSwitchLocked) ||
+        (isPdfFileSwitchLocked && imageUris.size > 1 && currentMedia != null &&
+            (currentMedia.isText || currentMedia.isWord || currentMedia.isExcel || currentMedia.isSlides))
 
     val bottomOverlayPaddingDp = if (hasMediaSwitcher) 118 else 40
 
@@ -162,6 +178,31 @@ fun SecureSlideshowScreen(
     LaunchedEffect(pagerState.currentPage, imageUris.size) {
         if (hasMediaSwitcher && pagerState.currentPage in imageUris.indices) {
             mediaChipListState.animateScrollToItem(pagerState.currentPage)
+        }
+    }
+
+    // 書類（WebView）の横スワイプは、ここでページャーを直接動かす
+    var swipeStartPage by remember { mutableStateOf<Int?>(null) }
+    val canSwitchDocument = imageUris.size > 1 && !isPdfFileSwitchLocked
+    val flingVelocity = 400f * context.resources.displayMetrics.density
+    val onSwipeDrag: (Float) -> Unit = { dx ->
+        if (canSwitchDocument) {
+            if (swipeStartPage == null) swipeStartPage = pagerState.currentPage
+            pagerState.dispatchRawDelta(-dx)
+        }
+    }
+    val onSwipeEnd: (Float) -> Unit = { velocity ->
+        swipeStartPage?.let { start ->
+            swipeStartPage = null
+            val moved = pagerState.currentPage + pagerState.currentPageOffsetFraction - start
+            val target = when {
+                moved > 0f && velocity < -flingVelocity -> start + 1
+                moved < 0f && velocity > flingVelocity -> start - 1
+                moved > 0.25f -> start + 1
+                moved < -0.25f -> start - 1
+                else -> start
+            }
+            scope.launch { pagerState.animateScrollToPage(target.coerceIn(0, imageUris.lastIndex)) }
         }
     }
 
@@ -176,7 +217,44 @@ fun SecureSlideshowScreen(
             userScrollEnabled = !isHorizontalSwipeBlocked
         ) { page ->
             val media = imageUris[page]
+            val documentOptions = DocumentOptions(
+                singlePage = pdfSinglePageMode && !media.isExcel,
+                showModeToggle = !media.isExcel,
+                onToggleMode = onTogglePdfSinglePageMode,
+                showLock = imageUris.size > 1,
+                locked = isPdfFileSwitchLocked,
+                onToggleLock = { isPdfFileSwitchLocked = !isPdfFileSwitchLocked }
+            )
             when {
+                media.isText -> {
+                    SecureTextViewer(
+                        options = documentOptions,
+                        uri = media.uri,
+                        controlsVisible = areControlsVisible,
+                        onToggleControls = {
+                            areControlsVisible = !areControlsVisible
+                        },
+                        bottomOverlayPaddingDp = bottomOverlayPaddingDp
+                    )
+                }
+                media.isWord || media.isExcel || media.isSlides -> {
+                    SecureDocxViewer(
+                        options = documentOptions,
+                        controlsVisible = areControlsVisible,
+                        onSwipeDrag = onSwipeDrag,
+                        onSwipeEnd = onSwipeEnd,
+                        uri = media.uri,
+                        bottomOverlayPaddingDp = bottomOverlayPaddingDp,
+                        onToggleControls = {
+                            areControlsVisible = !areControlsVisible
+                        },
+                        onZoomStateChanged = { zoomed ->
+                            if (pagerState.currentPage == page) {
+                                isCurrentItemZoomed = zoomed
+                            }
+                        }
+                    )
+                }
                 media.isPdf -> {
                     SecurePdfViewer(
                         uri = media.uri,
@@ -377,13 +455,37 @@ fun SecureSlideshowScreen(
                     val defaultPdfLabel = stringResource(R.string.pdf_default_name)
                     val defaultVideoLabel = stringResource(R.string.media_default_video)
                     val defaultImageLabel = stringResource(R.string.media_default_image)
-                    val chipLabels = remember(imageUris, defaultPdfLabel, defaultVideoLabel, defaultImageLabel) {
+                    val defaultTextLabel = stringResource(R.string.text_default_name)
+                    val defaultWordLabel = stringResource(R.string.word_default_name)
+                    val defaultExcelLabel = stringResource(R.string.excel_default_name)
+                    val defaultSlidesLabel = stringResource(R.string.slides_default_name)
+                    val chipLabels = remember(imageUris, defaultPdfLabel, defaultVideoLabel, defaultImageLabel, defaultTextLabel, defaultWordLabel, defaultExcelLabel, defaultSlidesLabel) {
                         var imgCount = 0
                         var vidCount = 0
                         var pdfCount = 0
+                        var textCount = 0
+                        var wordCount = 0
+                        var excelCount = 0
+                        var slideCount = 0
                         imageUris.map { media ->
                             val cleanName = stripKnownExtension(media.displayName)
                             when {
+                                media.isText -> {
+                                    textCount += 1
+                                    cleanName ?: "$defaultTextLabel $textCount"
+                                }
+                                media.isWord -> {
+                                    wordCount += 1
+                                    cleanName ?: "$defaultWordLabel $wordCount"
+                                }
+                                media.isExcel -> {
+                                    excelCount += 1
+                                    cleanName ?: "$defaultExcelLabel $excelCount"
+                                }
+                                media.isSlides -> {
+                                    slideCount += 1
+                                    cleanName ?: "$defaultSlidesLabel $slideCount"
+                                }
                                 media.isPdf -> {
                                     pdfCount += 1
                                     cleanName ?: "$defaultPdfLabel $pdfCount"
@@ -423,11 +525,16 @@ fun SecureSlideshowScreen(
                                 Color.White
                             }
                             val typeIcon = when {
+                                mediaItem.isText || mediaItem.isWord || mediaItem.isExcel || mediaItem.isSlides -> Icons.Default.Description
                                 mediaItem.isPdf -> Icons.Default.PictureAsPdf
                                 mediaItem.isVideo -> Icons.Default.Videocam
                                 else -> Icons.Default.Image
                             }
                             val typeCd = when {
+                                mediaItem.isText -> stringResource(R.string.cd_text)
+                                mediaItem.isWord -> stringResource(R.string.cd_word)
+                                mediaItem.isExcel -> stringResource(R.string.cd_excel)
+                                mediaItem.isSlides -> stringResource(R.string.cd_slides)
                                 mediaItem.isPdf -> stringResource(R.string.cd_pdf)
                                 mediaItem.isVideo -> stringResource(R.string.cd_video)
                                 else -> stringResource(R.string.cd_image)
@@ -461,15 +568,37 @@ fun SecureSlideshowScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
-                                        .widthIn(max = 180.dp)
+                                        .widthIn(max = 200.dp)
                                         .padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = typeIcon,
-                                        contentDescription = typeCd,
-                                        tint = pillFg,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                    ) {
+                                        val thumb = Modifier.fillMaxSize()
+                                        when {
+                                            mediaItem.isText || mediaItem.isWord || mediaItem.isExcel || mediaItem.isSlides ->
+                                                TextFileThumbnail(mediaItem.uri, thumb, compact = true)
+                                            mediaItem.isPdf -> PdfThumbnail(uri = mediaItem.uri, modifier = thumb)
+                                            else -> AsyncImage(
+                                                model = mediaItem.uri,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = thumb
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = typeIcon,
+                                            contentDescription = typeCd,
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .background(Color.Black.copy(alpha = 0.6f))
+                                                .size(12.dp)
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = chipLabel,
@@ -576,7 +705,8 @@ fun SecureSlideshowScreen(
 }
 
 private val KNOWN_MEDIA_EXTENSIONS = setOf(
-    "pdf", "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "mp4", "webm", "mkv", "mov"
+    "pdf", "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "mp4", "webm", "mkv", "mov",
+    "txt", "log", "md", "markdown", "csv", "tsv", "docx", "xlsx", "xlsm", "xls", "pptx", "ppsx", "pptm"
 )
 
 private fun stripKnownExtension(name: String?): String? {
@@ -590,4 +720,3 @@ private fun stripKnownExtension(name: String?): String? {
     }
     return trimmed
 }
-

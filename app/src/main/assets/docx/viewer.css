@@ -1,0 +1,20 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #121212;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* 文書内のリンクは開かせない */
+a { pointer-events: none; }
+.docx-wrapper { background: #121212 !important; padding: 8px !important; }
+.docx-wrapper > section.docx { margin-bottom: 8px !important; }
+/* docx-extras.js が追加する要素 */
+.nope-object, .nope-chart { display: inline-block; max-width: 100%; vertical-align: bottom; text-indent: 0; }
+.nope-chart svg { display: block; }
+.nope-float { display: block; }
+.nope-shape { display: flex; flex-direction: column; box-sizing: border-box; max-width: 100%; padding: 4px 8px; white-space: pre-wrap; }
+.nope-legacy { display: inline-flex; border: 1px solid #000; }
+.nope-diagram { display: inline-block; position: relative; max-width: 100%; text-indent: 0; }
+.nope-diagram > div { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; text-align: center; overflow: hidden; }

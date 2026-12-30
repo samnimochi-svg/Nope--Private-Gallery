@@ -44,7 +44,7 @@
     <string name="cd_selection_state">Selection state</string>
     <string name="cd_exit_privacy_area">Exit protected viewing</string>
     <string name="unpinned_warning_title">App is not pinned yet</string>
-    <string name="unpinned_warning_desc">Without pinning, others can switch to other apps and photos. Tap \"Pin app\" and confirm to lock the screen. (If no prompt appears, enable App Pinning in device settings.)</string>
+    <string name="unpinned_warning_desc">Other apps and photos are visible. Tap \"Pin app\" and confirm to lock the screen. (If no prompt appears, enable App Pinning in device settings.)</string>
     <string name="unpinned_retry_button">Pin app</string>
     <string name="menu_mute_notifications">Mute notifications while viewing</string>
     <string name="dnd_access_needed">Allow Do Not Disturb access for this app</string>
@@ -55,9 +55,9 @@
     <string name="close_button">Close</string>
     <string name="lockscreen_notif_warning_title">Lock screen shows notification content</string>
     <string name="lockscreen_notif_warning_desc">After turning off the screen with the power button, notification previews from other apps may be visible. We recommend setting it to \"Hide content\" or \"Don\'t show\".</string>
-    <string name="picker_add_pdf_short">Add PDF</string>
-    <string name="menu_add_pdf">Add PDF</string>
-    <string name="add_pdf_button">Add PDF</string>
+    <string name="picker_add_pdf_short">Add document</string>
+    <string name="menu_add_pdf">Add document</string>
+    <string name="add_pdf_button">Add document</string>
     <string name="menu_share_selected">Share selected</string>
     <string name="viewer_mark_button">Want</string>
     <string name="viewer_marked_button">Checked</string>
@@ -80,7 +80,7 @@
     <string name="pdf_page_indicator">P.%1$d / %2$d</string>
     <string name="pdf_switcher_label">Switch PDF</string>
     <string name="cd_pdf_reset_zoom">Reset zoom</string>
-    <string name="empty_gallery_subtitle_with_pdf">Tap \"+\" to add photos, videos, or PDFs you want to show</string>
+    <string name="empty_gallery_subtitle_with_pdf">Tap \"+\" to add photos, videos, PDFs, Office or text files you want to show</string>
     <string name="menu_saved_checks">Saved check lists</string>
     <string name="saved_checks_title">Saved check lists</string>
     <string name="saved_checks_subtitle">Tap a list to review and share items</string>
@@ -133,4 +133,21 @@
     <string name="marked_total_size_label">Total size: %1$s</string>
     <string name="marked_total_size_with_all_label">Selected: %1$s (all %2$s)</string>
     <string name="saved_checks_item_count_with_size">%1$d item(s) • %2$s</string>
+    <string name="cd_text">Text file</string>
+    <string name="text_default_name">Text</string>
+    <string name="text_load_error">Unable to open this file</string>
+    <string name="text_truncated">Only the beginning of this file is shown</string>
+    <string name="cd_text_smaller">Smaller text</string>
+    <string name="cd_text_larger">Larger text</string>
+    <string name="cd_word">Word file</string>
+    <string name="word_default_name">Word</string>
+    <string name="cd_excel">Excel file</string>
+    <string name="excel_default_name">Excel</string>
+    <string name="cd_slides">PowerPoint file</string>
+    <string name="slides_default_name">PowerPoint</string>
+    <string name="btn_deselect_all">Deselect all</string>
+    <string name="btn_share">Share</string>
+    <string name="btn_delete">Delete</string>
+    <string name="btn_toggle_selection">Select / deselect</string>
+    <string name="marked_preview_warning">Reviewing · Other apps and photos are visible</string>
 </resources>

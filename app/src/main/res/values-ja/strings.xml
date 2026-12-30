@@ -44,7 +44,7 @@
     <string name="cd_selection_state">選択状態</string>
     <string name="cd_exit_privacy_area">プライバシーエリア終了</string>
     <string name="unpinned_warning_title">まだアプリが固定されていません</string>
-    <string name="unpinned_warning_desc">このまま渡すと他のアプリや写真を見られてしまいます。「アプリを固定する」を押して「はい」を選択してください。（確認画面が出ない場合は端末設定で「アプリの固定」をオンにしてください）</string>
+    <string name="unpinned_warning_desc">他のアプリや写真が見える状態です。「アプリを固定する」を押して「はい」を選択してください。（確認画面が出ない場合は端末設定で「アプリの固定」をオンにしてください）</string>
     <string name="unpinned_retry_button">アプリを固定する</string>
     <string name="menu_mute_notifications">表示中は通知をミュート</string>
     <string name="dnd_access_needed">このアプリに「サイレントモードへのアクセス」を許可してください</string>
@@ -55,9 +55,9 @@
     <string name="close_button">閉じる</string>
     <string name="lockscreen_notif_warning_title">ロック画面に通知の内容が表示されます</string>
     <string name="lockscreen_notif_warning_desc">電源ボタンで終了したあと、他アプリの通知内容が見える状態です。「内容を非表示」または「非表示」に設定することをおすすめします。</string>
-    <string name="picker_add_pdf_short">PDF追加</string>
-    <string name="menu_add_pdf">PDFを追加</string>
-    <string name="add_pdf_button">PDFを追加</string>
+    <string name="picker_add_pdf_short">書類を追加</string>
+    <string name="menu_add_pdf">書類を追加</string>
+    <string name="add_pdf_button">書類を追加</string>
     <string name="menu_share_selected">選択項目を共有</string>
     <string name="viewer_mark_button">ほしい</string>
     <string name="viewer_marked_button">チェック済</string>
@@ -80,7 +80,7 @@
     <string name="pdf_page_indicator">P.%1$d / %2$d</string>
     <string name="pdf_switcher_label">PDF切替</string>
     <string name="cd_pdf_reset_zoom">拡大率をリセット</string>
-    <string name="empty_gallery_subtitle_with_pdf">「＋」ボタンから見せたい写真・動画・PDFを追加してください</string>
+    <string name="empty_gallery_subtitle_with_pdf">「＋」ボタンから見せたい写真・動画・PDF・Office文書・テキストを追加してください</string>
     <string name="menu_saved_checks">保存したチェック一覧</string>
     <string name="saved_checks_title">保存したチェック一覧</string>
     <string name="saved_checks_subtitle">タップすると内容を確認・調整して共有できます</string>
@@ -133,4 +133,21 @@
     <string name="marked_total_size_label">合計容量: %1$s</string>
     <string name="marked_total_size_with_all_label">選択合計: %1$s（全体 %2$s）</string>
     <string name="saved_checks_item_count_with_size">%1$d件のチェック・%2$s</string>
+    <string name="cd_text">テキストファイル</string>
+    <string name="text_default_name">テキスト</string>
+    <string name="text_load_error">ファイルを読み込めませんでした</string>
+    <string name="text_truncated">ファイルが大きいため、先頭部分のみ表示しています</string>
+    <string name="cd_text_smaller">文字を小さく</string>
+    <string name="cd_text_larger">文字を大きく</string>
+    <string name="cd_word">Wordファイル</string>
+    <string name="word_default_name">Word</string>
+    <string name="cd_excel">Excelファイル</string>
+    <string name="excel_default_name">Excel</string>
+    <string name="cd_slides">PowerPointファイル</string>
+    <string name="slides_default_name">PowerPoint</string>
+    <string name="btn_deselect_all">選択解除</string>
+    <string name="btn_share">共有</string>
+    <string name="btn_delete">削除</string>
+    <string name="btn_toggle_selection">選択 / 解除</string>
+    <string name="marked_preview_warning">確認中・他のアプリや写真が見える状態です</string>
 </resources>
