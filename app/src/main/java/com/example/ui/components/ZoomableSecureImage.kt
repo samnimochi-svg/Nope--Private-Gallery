@@ -74,7 +74,8 @@ private fun getOptimalImageSize(context: Context, uri: Uri): CoilSize {
 fun ZoomableSecureImage(
     uri: Uri,
     onZoomStateChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTap: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val imageRequest = remember(uri) {
@@ -100,6 +101,7 @@ fun ZoomableSecureImage(
             }
             .pointerInput(uri) {
                 detectTapGestures(
+                    onTap = { onTap() },
                     onDoubleTap = { tapOffset ->
                         if (scale > 1f) {
                             scale = 1f

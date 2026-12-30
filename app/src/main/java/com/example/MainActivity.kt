@@ -93,13 +93,28 @@ class MainActivity : FragmentActivity() {
     private var pendingAuthSuccess: (() -> Unit)? = null
     private var pendingAuthCancel: (() -> Unit)? = null
 
-    private val screenOffReceiver = object : BroadcastReceiver() {
+    private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                viewModel.isAppUnlocked = false
-                viewModel.isPickingMedia = false
-                if (viewModel.isSecureModeActive) {
-                    exitApp()
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    viewModel.isPickingMedia = false
+                    if (viewModel.isSecureModeActive) {
+                        returnToTopScreen(lockApp = true)
+                    } else {
+                        if (checkIsAppPinned()) {
+                            tryStopLockTask()
+                            viewModel.isAppPinned = false
+                        }
+                        viewModel.isAppUnlocked = false
+                        viewModel.wasLockedByScreenOff = isDeviceSecure()
+                    }
+                }
+                Intent.ACTION_USER_PRESENT -> {
+                    // Treat device unlock as app unlock only when the device actually has a screen lock configured
+                    if (isDeviceSecure() && !viewModel.isSecureModeActive && !viewModel.pendingStartSecureFromShare) {
+                        viewModel.isAppUnlocked = true
+                        viewModel.wasLockedByScreenOff = false
+                    }
                 }
             }
         }
@@ -132,10 +147,13 @@ class MainActivity : FragmentActivity() {
         // Protect screen content in recent apps overview
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
 
-        val screenFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
         ContextCompat.registerReceiver(
             this,
-            screenOffReceiver,
+            screenStateReceiver,
             screenFilter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
@@ -183,6 +201,7 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 viewModel.galleryImages.addAll(loadedMedia.filter { it.id in protectedIds })
+                hideFromTopHistory(protectedIds)
             } else {
                 viewModel.galleryImages.addAll(loadedMedia)
             }
@@ -204,6 +223,10 @@ class MainActivity : FragmentActivity() {
 
         enableEdgeToEdge()
         handleIntent(intent)
+        if (!viewModel.isSecureModeActive && !viewModel.pendingStartSecureFromShare && isDeviceSecure() && !isKeyguardLocked()) {
+            viewModel.isAppUnlocked = true
+            viewModel.wasLockedByScreenOff = false
+        }
 
         setContent {
             val view = LocalView.current
@@ -351,11 +374,14 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                         LaunchedEffect(Unit) {
-                            promptAppUnlock()
+                            // Only prompt app auth when device keyguard is unlocked and either a share launch requires auth or device has no screen lock
+                            if (!isKeyguardLocked() && (viewModel.pendingStartSecureFromShare || !isDeviceSecure())) {
+                                promptAppUnlock()
+                            }
                         }
                     } else if (viewModel.isSecureModeActive) {
                         SecureSlideshowScreen(
-                            imageUris = viewModel.secureImages,
+                            imageUris = viewModel.secureImages.toList(),
                             isAppPinned = viewModel.isAppPinned,
                             markedIds = viewModel.markedMediaIds.toSet(),
                             onToggleMark = { id -> toggleMark(id) },
@@ -373,21 +399,13 @@ class MainActivity : FragmentActivity() {
                             },
                             onUnlockRequested = {
                                 authenticateAndUnlock {
-                                    viewModel.isSecureModeActive = false
-                                    dnd.disable()
-                                    if (viewModel.markedMediaIds.isNotEmpty()) {
-                                        persistCurrentMarksAsSession(showToast = false)
-                                        viewModel.isLaunchedFromShare = false
-                                        viewModel.showMarkedReviewOnReturn = true
-                                    } else if (viewModel.isLaunchedFromShare) {
-                                        exitApp()
-                                    }
+                                    returnToTopScreen(lockApp = false)
                                 }
                             }
                         )
                     } else {
                         GallerySelectionScreen(
-                            images = viewModel.galleryImages,
+                            images = viewModel.galleryImages.toList(),
                             keepHistory = viewModel.keepHistory,
                             useDeviceCredentialOnly = viewModel.useDeviceCredentialOnly,
                             skipAuthOnShare = viewModel.skipAuthOnShare,
@@ -398,6 +416,9 @@ class MainActivity : FragmentActivity() {
                                     .edit()
                                     .putBoolean("keepHistory", viewModel.keepHistory)
                                     .apply()
+                                if (!viewModel.keepHistory) {
+                                    hideFromTopHistory(getProtectedMediaIds())
+                                }
                             },
                             onToggleUseDeviceCredentialOnly = {
                                 viewModel.useDeviceCredentialOnly = !viewModel.useDeviceCredentialOnly
@@ -419,6 +440,7 @@ class MainActivity : FragmentActivity() {
                             onDismissLockscreenNotifWarning = { dismissLockscreenNotifWarning = true },
                             onOpenLockscreenNotificationSettings = { openLockscreenNotificationSettings() },
                             markedIds = viewModel.markedMediaIds.toSet(),
+                            hiddenFromHistoryIds = viewModel.hiddenFromHistoryIds.toSet(),
                             savedSessions = viewModel.savedMarkedSessions.toList(),
                             autoOpenMarkedReview = viewModel.showMarkedReviewOnReturn,
                             onAutoOpenMarkedReviewConsumed = { viewModel.showMarkedReviewOnReturn = false },
@@ -447,8 +469,14 @@ class MainActivity : FragmentActivity() {
                                 lifecycleScope.launch {
                                     uris.forEach { uri ->
                                         val media = mediaRepository.saveMedia(uri)
-                                        if (media != null && viewModel.galleryImages.none { it.uri == media.uri }) {
-                                            viewModel.galleryImages.add(0, media)
+                                        if (media != null) {
+                                            val existing = viewModel.galleryImages.firstOrNull { it.uri == media.uri }
+                                            if (existing == null) {
+                                                viewModel.galleryImages.add(0, media)
+                                                viewModel.hiddenFromHistoryIds.remove(media.id)
+                                            } else {
+                                                viewModel.hiddenFromHistoryIds.remove(existing.id)
+                                            }
                                         }
                                     }
                                 }
@@ -470,6 +498,7 @@ class MainActivity : FragmentActivity() {
                                 lifecycleScope.launch {
                                     mediaRepository.deleteMedia(ids)
                                     viewModel.galleryImages.removeAll { it.id in ids }
+                                    viewModel.hiddenFromHistoryIds.removeAll { it in ids }
                                     viewModel.markedMediaIds.removeAll { it in ids }
                                     markedHistoryRepository.saveActiveMarks(viewModel.markedMediaIds.toList())
                                     val validIds = viewModel.galleryImages.map { it.id }.toSet()
@@ -482,11 +511,15 @@ class MainActivity : FragmentActivity() {
                                 }
                             },
                             onStartSecureMode = {
-                                val selectedMedia = viewModel.galleryImages.filter { it.isSelected }
+                                val selectedMedia = viewModel.galleryImages.filter {
+                                    it.isSelected && (viewModel.keepHistory || it.id !in viewModel.hiddenFromHistoryIds)
+                                }
                                 if (selectedMedia.isNotEmpty()) {
                                     clearActiveMarks()
                                     viewModel.currentViewingSessionId = null
                                     viewModel.showMarkedReviewOnReturn = false
+                                    viewModel.pendingStartSecureFromShare = false
+                                    viewModel.wasLockedByScreenOff = false
                                     viewModel.secureImages.clear()
                                     viewModel.secureImages.addAll(selectedMedia)
                                     viewModel.isSecureModeActive = true
@@ -510,27 +543,52 @@ class MainActivity : FragmentActivity() {
         super.onStop()
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isInteractive = pm?.isInteractive ?: true
-        if (!viewModel.isPickingMedia || !isInteractive) {
+        val isLockedOrScreenOff = !isInteractive || (isKeyguardLocked() && !isAuthenticating)
+        if (isLockedOrScreenOff) {
+            if (viewModel.isSecureModeActive && !isChangingConfigurations) {
+                returnToTopScreen(lockApp = true)
+            } else if (!isChangingConfigurations) {
+                if (checkIsAppPinned()) {
+                    tryStopLockTask()
+                    viewModel.isAppPinned = false
+                }
+                viewModel.isAppUnlocked = false
+                viewModel.wasLockedByScreenOff = isDeviceSecure()
+            }
+        } else if (!isDeviceSecure() && !viewModel.isPickingMedia && !isAuthenticating && !isChangingConfigurations) {
+            // Keep app lock active across app switches when no device lock is set
             viewModel.isAppUnlocked = false
+            viewModel.wasLockedByScreenOff = false
         }
         // 固定されていない状態でアプリを離れたら通知を戻す
         if (!isChangingConfigurations && !isAuthenticating && !checkIsAppPinned()) {
             dnd.disable()
-        }
-        if (viewModel.isSecureModeActive && !isChangingConfigurations && !isInteractive) {
-            if (viewModel.markedMediaIds.isNotEmpty()) {
-                persistCurrentMarksAsSession(showToast = false)
-            }
-            exitApp()
         }
     }
 
     override fun onResume() {
         super.onResume()
         viewModel.isPickingMedia = false
+        val keyguardLocked = isKeyguardLocked()
         viewModel.isAppPinned = checkIsAppPinned()
         refreshLockscreenNotificationStatus()
-        if (viewModel.isSecureModeActive) {
+        if (keyguardLocked && !isAuthenticating && !isChangingConfigurations) {
+            if (viewModel.isSecureModeActive) {
+                returnToTopScreen(lockApp = true)
+            } else if (viewModel.isAppPinned) {
+                tryStopLockTask()
+                viewModel.isAppPinned = false
+            }
+        }
+        if (!viewModel.isSecureModeActive) {
+            if (keyguardLocked) {
+                viewModel.isAppUnlocked = false
+            } else if (isDeviceSecure() && !viewModel.pendingStartSecureFromShare) {
+                // Device is secured and unlocked -> go directly to the app top screen
+                viewModel.isAppUnlocked = true
+                viewModel.wasLockedByScreenOff = false
+            }
+        } else if (viewModel.isAppUnlocked && !isAuthenticating && !keyguardLocked) {
             startPinning()
         }
     }
@@ -551,7 +609,7 @@ class MainActivity : FragmentActivity() {
             dnd.disable()
         }
         try {
-            unregisterReceiver(screenOffReceiver)
+            unregisterReceiver(screenStateReceiver)
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -560,7 +618,9 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
-        if (viewModel.isSecureModeActive) {
+        if (viewModel.isSecureModeActive && viewModel.isAppUnlocked && !isAuthenticating &&
+            !isKeyguardLocked() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) {
             startPinning()
         }
     }
@@ -603,9 +663,15 @@ class MainActivity : FragmentActivity() {
             }.distinct()
 
             if (uniqueUris.isNotEmpty()) {
+                // Clear handled share/view intent so activity recreation cannot re-enter pinning automatically
+                setIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
                 viewModel.isLaunchedFromShare = true
+                viewModel.wasLockedByScreenOff = false
                 if (viewModel.skipAuthOnShare) {
+                    viewModel.pendingStartSecureFromShare = false
                     viewModel.isAppUnlocked = true
+                } else {
+                    viewModel.pendingStartSecureFromShare = true
                 }
                 lifecycleScope.launch {
                     val savedMedia = uniqueUris.mapNotNull { mediaRepository.saveMedia(it) }
@@ -621,10 +687,12 @@ class MainActivity : FragmentActivity() {
                         viewModel.secureImages.clear()
                         viewModel.secureImages.addAll(savedMedia)
                         viewModel.isSecureModeActive = true
-                        if (viewModel.skipAuthOnShare) {
-                            viewModel.isAppUnlocked = true
+                        if (viewModel.isAppUnlocked) {
+                            viewModel.pendingStartSecureFromShare = false
+                            if (!isKeyguardLocked() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                startPinning()
+                            }
                         }
-                        startPinning()
                         Toast.makeText(
                             this@MainActivity,
                             getString(R.string.media_received, savedMedia.size),
@@ -634,6 +702,16 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    private fun isDeviceSecure(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return km.isDeviceSecure
+    }
+
+    private fun isKeyguardLocked(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return km.isKeyguardLocked
     }
 
     private fun checkIsAppPinned(): Boolean {
@@ -698,14 +776,16 @@ class MainActivity : FragmentActivity() {
             viewModel.markedMediaIds.add(id)
         }
         markedHistoryRepository.saveActiveMarks(viewModel.markedMediaIds.toList())
-        if (viewModel.markedMediaIds.isNotEmpty()) {
-            // Persist immediately into saved sessions so power-off/kill can never lose checked items
-            persistCurrentMarksAsSession(showToast = false)
-        } else if (viewModel.isSecureModeActive) {
-            val emptySessionId = viewModel.currentViewingSessionId
-            if (emptySessionId != null) {
-                deleteSavedSession(emptySessionId)
-                viewModel.currentViewingSessionId = null
+        if (viewModel.isSecureModeActive) {
+            if (viewModel.markedMediaIds.isNotEmpty()) {
+                // Persist immediately into the single active viewing session so power-off/kill never loses checks
+                persistCurrentMarksAsSession(showToast = false)
+            } else {
+                val emptySessionId = viewModel.currentViewingSessionId
+                if (emptySessionId != null) {
+                    deleteSavedSession(emptySessionId)
+                    viewModel.currentViewingSessionId = null
+                }
             }
         }
     }
@@ -719,6 +799,34 @@ class MainActivity : FragmentActivity() {
         val fromActive = viewModel.markedMediaIds.toSet()
         val fromSessions = viewModel.savedMarkedSessions.flatMap { it.mediaIds }.toSet()
         return fromActive + fromSessions
+    }
+
+    private fun hideFromTopHistory(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        ids.forEach { id ->
+            if (id !in viewModel.hiddenFromHistoryIds) {
+                viewModel.hiddenFromHistoryIds.add(id)
+            }
+        }
+        for (i in viewModel.galleryImages.indices) {
+            val item = viewModel.galleryImages[i]
+            if (item.id in ids && item.isSelected) {
+                viewModel.galleryImages[i] = item.copy(isSelected = false)
+            }
+        }
+    }
+
+    private fun applyHistoryRetentionAfterViewing() {
+        val protectedIds = getProtectedMediaIds()
+        hideFromTopHistory(protectedIds)
+        val removableIds = viewModel.galleryImages.map { it.id }.filterNot { it in protectedIds }
+        if (removableIds.isNotEmpty()) {
+            lifecycleScope.launch {
+                mediaRepository.deleteMedia(removableIds)
+                viewModel.galleryImages.removeAll { it.id in removableIds }
+                viewModel.hiddenFromHistoryIds.removeAll { it in removableIds }
+            }
+        }
     }
 
     private fun persistCurrentMarksAsSession(showToast: Boolean) {
@@ -747,17 +855,24 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun deleteSavedSession(sessionId: String) {
+        val target = viewModel.savedMarkedSessions.firstOrNull { it.id == sessionId } ?: return
+        val deletedIds = target.mediaIds.toSet()
         val next = viewModel.savedMarkedSessions.filterNot { it.id == sessionId }
         viewModel.savedMarkedSessions.clear()
         viewModel.savedMarkedSessions.addAll(next)
         markedHistoryRepository.saveSessions(next)
         if (!viewModel.keepHistory) {
             val protectedIds = getProtectedMediaIds()
-            val removableIds = viewModel.galleryImages.map { it.id }.filterNot { it in protectedIds }
+            // Only prune hidden media that belonged exclusively to the deleted session;
+            // never delete files currently shown or selected on the top screen.
+            val removableIds = deletedIds.filter { id ->
+                id !in protectedIds && id in viewModel.hiddenFromHistoryIds
+            }
             if (removableIds.isNotEmpty()) {
                 lifecycleScope.launch {
                     mediaRepository.deleteMedia(removableIds)
                     viewModel.galleryImages.removeAll { it.id in removableIds }
+                    viewModel.hiddenFromHistoryIds.removeAll { it in removableIds }
                 }
             }
         }
@@ -772,8 +887,17 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun tryStopLockTask() {
+        try {
+            stopLockTask()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
     private fun startPinning() {
-        if (viewModel.isSecureModeActive) dnd.enable()
+        if (!viewModel.isSecureModeActive || isAuthenticating) return
+        dnd.enable()
         try {
             startLockTask()
         } catch (e: Exception) {
@@ -902,7 +1026,16 @@ class MainActivity : FragmentActivity() {
             title = getString(R.string.auth_title_startup),
             subtitle = getString(R.string.auth_subtitle_startup),
             onSuccess = {
-                viewModel.isAppUnlocked = true
+                viewModel.wasLockedByScreenOff = false
+                if (viewModel.pendingStartSecureFromShare && viewModel.isSecureModeActive) {
+                    // Fresh share launch awaiting authentication before entering protected viewing
+                    viewModel.pendingStartSecureFromShare = false
+                    viewModel.isAppUnlocked = true
+                    startPinning()
+                } else {
+                    // Any other unlock from the app lock screen returns cleanly to the gallery top screen
+                    returnToTopScreen(lockApp = false)
+                }
             }
         )
     }
@@ -921,44 +1054,51 @@ class MainActivity : FragmentActivity() {
             title = getString(R.string.auth_title_unlock),
             subtitle = getString(R.string.auth_subtitle_unlock),
             onSuccess = {
-                isAuthenticating = false
+                try {
+                    stopLockTask()
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                viewModel.isAppPinned = false
                 onSuccess()
+                isAuthenticating = false
             },
             onCancelOrError = {
-                // If user cancels or authentication fails, re-pin if secure mode is still active
+                // Only re-pin if still in active foreground viewing mode
                 isAuthenticating = false
-                if (viewModel.isSecureModeActive) {
+                if (viewModel.isSecureModeActive && !isKeyguardLocked() &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                ) {
                     startPinning()
-                    // ホームに戻るなどで認証が中断された場合は通知を戻す
-                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) dnd.disable()
+                } else if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    dnd.disable()
                 }
             }
         )
     }
 
-    private fun exitApp() {
+    private fun returnToTopScreen(lockApp: Boolean) {
         if (viewModel.markedMediaIds.isNotEmpty()) {
             persistCurrentMarksAsSession(showToast = false)
+            viewModel.showMarkedReviewOnReturn = true
         }
-        try {
-            stopLockTask()
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-
+        tryStopLockTask()
+        viewModel.isAppPinned = false
         viewModel.isSecureModeActive = false
+        viewModel.isLaunchedFromShare = false
+        viewModel.pendingStartSecureFromShare = false
+        viewModel.secureImages.clear()
         dnd.disable()
         if (!viewModel.keepHistory) {
-            // Keep checked/saved media files so saved check lists never vanish unexpectedly
-            val protectedIds = getProtectedMediaIds()
-            val removableIds = viewModel.galleryImages.map { it.id }.filterNot { it in protectedIds }
-            if (removableIds.isNotEmpty()) {
-                lifecycleScope.launch {
-                    mediaRepository.deleteMedia(removableIds)
-                    viewModel.galleryImages.removeAll { it.id in removableIds }
-                }
-            }
+            // Keep checked/saved media files only for saved check lists, not as top-screen history
+            applyHistoryRetentionAfterViewing()
         }
-        finishAndRemoveTask()
+        if (lockApp) {
+            viewModel.isAppUnlocked = false
+            viewModel.wasLockedByScreenOff = isDeviceSecure()
+        } else {
+            viewModel.isAppUnlocked = true
+            viewModel.wasLockedByScreenOff = false
+        }
     }
 }

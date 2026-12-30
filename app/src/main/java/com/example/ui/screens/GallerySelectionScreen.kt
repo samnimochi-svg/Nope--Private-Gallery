@@ -116,6 +116,7 @@ fun GallerySelectionScreen(
     onDismissLockscreenNotifWarning: () -> Unit = {},
     onOpenLockscreenNotificationSettings: () -> Unit = {},
     markedIds: Set<String> = emptySet(),
+    hiddenFromHistoryIds: Set<String> = emptySet(),
     savedSessions: List<SavedMarkedSession> = emptyList(),
     autoOpenMarkedReview: Boolean = false,
     onAutoOpenMarkedReviewConsumed: () -> Unit = {},
@@ -218,13 +219,13 @@ fun GallerySelectionScreen(
         }
     }
 
-    val selectedCount = images.count { it.isSelected }
-    val markedItems = remember(images, markedIds) {
-        images.filter { it.id in markedIds }
-    }
+    val gridImages = if (keepHistory) images else images.filterNot { it.id in hiddenFromHistoryIds }
+    val selectedCount = gridImages.count { it.isSelected }
+    val markedItems = images.filter { it.id in markedIds }
     var showMenu by remember { mutableStateOf(false) }
     var showLockscreenNotifDialog by remember { mutableStateOf(false) }
-    var showMarkedReviewSheet by remember { mutableStateOf(false) }
+    var reviewSheetItems by remember { mutableStateOf<List<GalleryMedia>?>(null) }
+    var reviewSheetFromSavedSession by remember { mutableStateOf(false) }
     var showSavedChecksSheet by remember { mutableStateOf(false) }
     var pendingDeleteMediaIds by remember { mutableStateOf<List<String>?>(null) }
     var showClearMarkedConfirmDialog by remember { mutableStateOf(false) }
@@ -232,7 +233,8 @@ fun GallerySelectionScreen(
     LaunchedEffect(autoOpenMarkedReview) {
         if (autoOpenMarkedReview) {
             if (markedItems.isNotEmpty()) {
-                showMarkedReviewSheet = true
+                reviewSheetItems = markedItems
+                reviewSheetFromSavedSession = false
             }
             onAutoOpenMarkedReviewConsumed()
         }
@@ -244,8 +246,11 @@ fun GallerySelectionScreen(
             allMedia = images,
             onOpenSession = { session ->
                 showSavedChecksSheet = false
-                onOpenSavedSession(session)
-                showMarkedReviewSheet = true
+                val sessionItems = session.mediaIds.mapNotNull { id -> images.firstOrNull { it.id == id } }
+                if (sessionItems.isNotEmpty()) {
+                    reviewSheetItems = sessionItems
+                    reviewSheetFromSavedSession = true
+                }
             },
             onShareSession = { items ->
                 showSavedChecksSheet = false
@@ -256,19 +261,22 @@ fun GallerySelectionScreen(
         )
     }
 
-    if (showMarkedReviewSheet) {
+    reviewSheetItems?.let { itemsToReview ->
         MarkedMediaReviewSheet(
-            markedItems = markedItems,
-            onToggleMark = onToggleMark,
-            onShareMarked = {
-                showMarkedReviewSheet = false
-                onShareMedia(markedItems)
+            markedItems = itemsToReview,
+            onShareSelected = { selectedToShare ->
+                reviewSheetItems = null
+                onShareMedia(selectedToShare)
             },
-            onClearAll = {
-                showMarkedReviewSheet = false
-                onClearMarked()
+            onClearAll = if (!reviewSheetFromSavedSession) {
+                {
+                    reviewSheetItems = null
+                    onClearMarked()
+                }
+            } else {
+                null
             },
-            onDismiss = { showMarkedReviewSheet = false }
+            onDismiss = { reviewSheetItems = null }
         )
     }
 
@@ -584,7 +592,7 @@ fun GallerySelectionScreen(
                                 text = { Text(stringResource(R.string.menu_select_all)) },
                                 onClick = {
                                     showMenu = false
-                                    images.filter { !it.isSelected }.forEach { onToggleSelection(it.id) }
+                                    gridImages.filter { !it.isSelected }.forEach { onToggleSelection(it.id) }
                                 },
                                 leadingIcon = {
                                     Icon(Icons.Default.SelectAll, contentDescription = null)
@@ -595,7 +603,7 @@ fun GallerySelectionScreen(
                                     text = { Text(stringResource(R.string.menu_share_selected)) },
                                     onClick = {
                                         showMenu = false
-                                        onShareMedia(images.filter { it.isSelected })
+                                        onShareMedia(gridImages.filter { it.isSelected })
                                     },
                                     leadingIcon = {
                                         Icon(Icons.Default.Share, contentDescription = null)
@@ -606,7 +614,7 @@ fun GallerySelectionScreen(
                                     text = { Text(stringResource(R.string.menu_delete_selected)) },
                                     onClick = {
                                         showMenu = false
-                                        val ids = images.filter { it.isSelected }.map { it.id }
+                                        val ids = gridImages.filter { it.isSelected }.map { it.id }
                                         if (ids.isNotEmpty()) {
                                             pendingDeleteMediaIds = ids
                                         }
@@ -802,7 +810,10 @@ fun GallerySelectionScreen(
                                 )
                             }
                             TextButton(
-                                onClick = { showMarkedReviewSheet = true },
+                                onClick = {
+                                    reviewSheetItems = markedItems
+                                    reviewSheetFromSavedSession = false
+                                },
                                 modifier = Modifier.testTag("open_marked_review_button")
                             ) {
                                 Text(
@@ -867,7 +878,7 @@ fun GallerySelectionScreen(
                 }
             }
 
-            if (images.isEmpty()) {
+            if (gridImages.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -933,7 +944,7 @@ fun GallerySelectionScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(images, key = { it.id }) { image ->
+                items(gridImages, key = { it.id }) { image ->
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)

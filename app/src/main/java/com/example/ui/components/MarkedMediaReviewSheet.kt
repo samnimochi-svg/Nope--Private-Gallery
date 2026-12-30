@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,11 +39,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,20 +65,26 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.GalleryMedia
 import com.example.R
+import com.example.formatFileSize
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MarkedMediaReviewSheet(
     markedItems: List<GalleryMedia>,
-    onToggleMark: (String) -> Unit,
-    onShareMarked: () -> Unit,
-    onClearAll: () -> Unit,
+    onShareSelected: (List<GalleryMedia>) -> Unit,
+    onClearAll: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
-    if (showClearConfirmDialog) {
+    // Keep all items visible in the sheet; unchecking dims them and excludes them from sharing only
+    val excludedIds = remember(markedItems) { mutableStateListOf<String>() }
+    val selectedItems = markedItems.filter { it.id !in excludedIds }
+    val selectedTotalBytes = selectedItems.sumOf { it.sizeBytes }
+    val allTotalBytes = markedItems.sumOf { it.sizeBytes }
+
+    if (showClearConfirmDialog && onClearAll != null) {
         AlertDialog(
             onDismissRequest = { showClearConfirmDialog = false },
             icon = {
@@ -130,17 +142,48 @@ fun MarkedMediaReviewSheet(
                     .padding(horizontal = 24.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.marked_sheet_title, markedItems.size),
+                    text = stringResource(
+                        R.string.marked_sheet_title_ratio,
+                        selectedItems.size,
+                        markedItems.size
+                    ),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = stringResource(R.string.marked_sheet_subtitle),
+                    text = stringResource(R.string.marked_sheet_subtitle_keep_history),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (markedItems.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("marked_total_size_badge")
+                    ) {
+                        Text(
+                            text = if (selectedItems.size < markedItems.size) {
+                                stringResource(
+                                    R.string.marked_total_size_with_all_label,
+                                    formatFileSize(selectedTotalBytes),
+                                    formatFileSize(allTotalBytes)
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.marked_total_size_label,
+                                    formatFileSize(selectedTotalBytes)
+                                )
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -169,11 +212,28 @@ fun MarkedMediaReviewSheet(
                         .heightIn(max = 360.dp)
                 ) {
                     items(markedItems, key = { it.id }) { item ->
+                        val isExcluded = item.id in excludedIds
                         Box(
                             modifier = Modifier
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onToggleMark(item.id) }
+                                .border(
+                                    width = if (isExcluded) 1.dp else 2.dp,
+                                    color = if (isExcluded) {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    if (isExcluded) {
+                                        excludedIds.remove(item.id)
+                                    } else {
+                                        excludedIds.add(item.id)
+                                    }
+                                }
+                                .semantics { selected = !isExcluded }
                                 .testTag("marked_review_item_${item.id}")
                         ) {
                             if (item.isPdf) {
@@ -207,7 +267,7 @@ fun MarkedMediaReviewSheet(
                             } else {
                                 AsyncImage(
                                     model = item.uri,
-                                    contentDescription = null,
+                                    contentDescription = item.displayName,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -225,18 +285,79 @@ fun MarkedMediaReviewSheet(
                                 }
                             }
 
+                            // Per-file size pill at top-left so it never overlaps check icon, video icon, or PDF name bar
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(4.dp)
+                                    .testTag("marked_item_size_${item.id}")
+                            ) {
+                                Text(
+                                    text = formatFileSize(item.sizeBytes),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+
+                            // Darken excluded items so users can clearly see they are unselected for sharing
+                            if (isExcluded) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.62f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.72f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.marked_excluded_label),
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(4.dp)
                                     .size(24.dp)
-                                    .background(MaterialTheme.colorScheme.surface, CircleShape),
+                                    .background(
+                                        color = if (isExcluded) {
+                                            Color.Black.copy(alpha = 0.65f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        shape = CircleShape
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = stringResource(R.string.cd_marked_badge),
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    imageVector = if (isExcluded) {
+                                        Icons.Outlined.CheckCircle
+                                    } else {
+                                        Icons.Filled.CheckCircle
+                                    },
+                                    contentDescription = if (isExcluded) {
+                                        stringResource(R.string.marked_excluded_label)
+                                    } else {
+                                        stringResource(R.string.cd_marked_badge)
+                                    },
+                                    tint = if (isExcluded) {
+                                        Color.White.copy(alpha = 0.8f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -254,25 +375,27 @@ fun MarkedMediaReviewSheet(
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedButton(
-                    onClick = { showClearConfirmDialog = true },
-                    enabled = markedItems.isNotEmpty(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("clear_marked_in_sheet_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.marked_clear_action),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (onClearAll != null) {
+                    OutlinedButton(
+                        onClick = { showClearConfirmDialog = true },
+                        enabled = markedItems.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("clear_marked_in_sheet_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.marked_clear_action),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Button(
-                    onClick = onShareMarked,
-                    enabled = markedItems.isNotEmpty(),
+                    onClick = { onShareSelected(selectedItems) },
+                    enabled = selectedItems.isNotEmpty(),
                     modifier = Modifier
-                        .weight(1.4f)
+                        .weight(if (onClearAll != null) 1.4f else 1f)
                         .heightIn(min = 48.dp)
                         .testTag("share_marked_button")
                 ) {
@@ -283,7 +406,7 @@ fun MarkedMediaReviewSheet(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.marked_share_button, markedItems.size),
+                        text = stringResource(R.string.marked_share_button, selectedItems.size),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

@@ -7,6 +7,9 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -35,13 +38,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.ViewDay
 import androidx.compose.material.icons.filled.ZoomOutMap
@@ -54,6 +60,9 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,10 +96,12 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -253,10 +264,18 @@ fun SecurePdfViewer(
     modifier: Modifier = Modifier,
     isSinglePageMode: Boolean = false,
     onToggleSinglePageMode: () -> Unit = {},
+    controlsVisible: Boolean = true,
+    onToggleControls: () -> Unit = {},
+    showFileSwitchLockToggle: Boolean = false,
+    isFileSwitchLocked: Boolean = false,
+    onToggleFileSwitchLock: () -> Unit = {},
+    onVerticalScrollActiveChanged: (Boolean) -> Unit = {},
+    onPageCountLoaded: (Int) -> Unit = {},
     bottomOverlayPaddingDp: Int = 84
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
 
     var document by remember(uri) { mutableStateOf<SafePdfDocument?>(null) }
     var isLoading by remember(uri) { mutableStateOf(true) }
@@ -276,9 +295,11 @@ fun SecurePdfViewer(
             opened?.closeSafely()
             loadError = true
             isLoading = false
+            onPageCountLoaded(0)
         } else {
             document = opened
             isLoading = false
+            onPageCountLoaded(opened.pageCount)
         }
     }
 
@@ -298,28 +319,89 @@ fun SecurePdfViewer(
     var offset by remember(uri, isSinglePageMode) { mutableStateOf(Offset.Zero) }
     var parentSize by remember { mutableStateOf(Size.Zero) }
     var singlePageIndex by remember(uri) { mutableIntStateOf(0) }
+    var showScrubberBar by remember(uri) { mutableStateOf(false) }
+    var isScrubberDragging by remember(uri) { mutableStateOf(false) }
+    var verticalDragSignal by remember(uri) { mutableIntStateOf(0) }
+
+    val listState = rememberLazyListState()
+    val loadedPageCount = document?.pageCount?.coerceAtLeast(1) ?: 1
+    val verticalPagerState = rememberPagerState(
+        initialPage = singlePageIndex.coerceIn(0, loadedPageCount - 1),
+        pageCount = { loadedPageCount }
+    )
+
+    val continuousPageIndex by remember {
+        derivedStateOf { listState.firstVisibleItemIndex }
+    }
+    val displayedPageIndex = if (isSinglePageMode) verticalPagerState.currentPage else continuousPageIndex
+
+    // Keep singlePageIndex synced when swiping vertically
+    LaunchedEffect(verticalPagerState.currentPage, isSinglePageMode) {
+        if (isSinglePageMode) {
+            if (singlePageIndex != verticalPagerState.currentPage) {
+                scale = 1f
+                offset = Offset.Zero
+                onZoomStateChanged(false)
+            }
+            singlePageIndex = verticalPagerState.currentPage
+        }
+    }
+
+    // Report vertical scroll/scrubbing activity to guard parent HorizontalPager against diagonal swipes
+    val isCurrentlyScrollingVertically = isScrubberDragging ||
+        (if (isSinglePageMode) verticalPagerState.isScrollInProgress else listState.isScrollInProgress)
+
+    LaunchedEffect(isActive, isCurrentlyScrollingVertically, verticalDragSignal) {
+        if (!isActive) {
+            onVerticalScrollActiveChanged(false)
+        } else if (isCurrentlyScrollingVertically || verticalDragSignal > 0) {
+            onVerticalScrollActiveChanged(true)
+            if (!isCurrentlyScrollingVertically) {
+                delay(320L)
+                verticalDragSignal = 0
+                onVerticalScrollActiveChanged(false)
+            }
+        } else {
+            delay(280L)
+            onVerticalScrollActiveChanged(false)
+        }
+    }
+
+    val verticalPriorityNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && abs(available.y) > abs(available.x) * 0.7f && abs(available.y) > 2f) {
+                    verticalDragSignal += 1
+                    onVerticalScrollActiveChanged(true)
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     LaunchedEffect(isActive) {
         if (!isActive) {
             scale = 1f
             offset = Offset.Zero
+            showScrubberBar = false
+            isScrubberDragging = false
             onZoomStateChanged(false)
+            onVerticalScrollActiveChanged(false)
         }
     }
-
-    val listState = rememberLazyListState()
-    val continuousPageIndex by remember {
-        derivedStateOf { listState.firstVisibleItemIndex }
-    }
-    val displayedPageIndex = if (isSinglePageMode) singlePageIndex else continuousPageIndex
 
     // Sync page index seamlessly when switching between single-page and continuous modes
     LaunchedEffect(isSinglePageMode, document) {
         val doc = document ?: return@LaunchedEffect
+        val maxIdx = (doc.pageCount - 1).coerceAtLeast(0)
         if (isSinglePageMode) {
-            singlePageIndex = continuousPageIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0))
+            val target = continuousPageIndex.coerceIn(0, maxIdx)
+            singlePageIndex = target
+            if (verticalPagerState.currentPage != target) {
+                verticalPagerState.scrollToPage(target)
+            }
         } else {
-            val target = singlePageIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0))
+            val target = singlePageIndex.coerceIn(0, maxIdx)
             if (target > 0) {
                 listState.scrollToItem(target)
             }
@@ -335,15 +417,33 @@ fun SecurePdfViewer(
         onZoomStateChanged(false)
     }
 
+    val jumpToPage: (Int) -> Unit = { target ->
+        val doc = document
+        if (doc != null && doc.pageCount > 0) {
+            val safeTarget = target.coerceIn(0, doc.pageCount - 1)
+            resetZoom()
+            singlePageIndex = safeTarget
+            scope.launch {
+                if (isSinglePageMode) {
+                    verticalPagerState.scrollToPage(safeTarget)
+                } else {
+                    listState.scrollToItem(safeTarget)
+                }
+            }
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF1A1A1A))
+            .nestedScroll(verticalPriorityNestedScroll)
             .onSizeChanged { intSize ->
                 parentSize = Size(intSize.width.toFloat(), intSize.height.toFloat())
             }
             .pointerInput(uri) {
                 detectTapGestures(
+                    onTap = { onToggleControls() },
                     onDoubleTap = { tapOffset ->
                         if (abs(scale - 1f) > 0.05f) {
                             resetZoom()
@@ -480,52 +580,62 @@ fun SecurePdfViewer(
             else -> {
                 val doc = document!!
                 if (isSinglePageMode) {
-                    // Single-page fit mode: use the full screen height in landscape (controls float translucently)
-                    // and safe padding in portrait so the entire long edge always fits cleanly inside 1 screen.
-                    val safeIndex = singlePageIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0))
-                    val pageAspect = doc.pageAspectRatios.getOrElse(safeIndex) { 0.707f }.coerceIn(0.25f, 4.0f)
+                    // Single-page vertical-swipe mode: fits each page's long edge cleanly inside 1 screen
+                    // across portrait, landscape, and foldable window sizes.
                     val isLandscapeOrCompactHeight = maxWidth > maxHeight || maxHeight < 520.dp
                     val topPad = if (isLandscapeOrCompactHeight) 4.dp else 56.dp
                     val bottomPad = if (isLandscapeOrCompactHeight) 4.dp else (bottomOverlayPaddingDp - 24).coerceAtLeast(48).dp
 
-                    BoxWithConstraints(
+                    VerticalPager(
+                        state = verticalPagerState,
+                        userScrollEnabled = scale <= 1.01f && !isScrubberDragging,
+                        beyondViewportPageCount = 1,
                         modifier = Modifier
                             .fillMaxSize()
-                            .displayCutoutPadding()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                            .padding(
-                                start = 4.dp,
-                                end = 4.dp,
-                                top = topPad,
-                                bottom = bottomPad
-                            )
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val availW = maxWidth
-                        val availH = maxHeight
-                        val containerAspect = if (availH.value > 0f) availW / availH else 1f
-                        val fitW = if (pageAspect >= containerAspect) availW else availH * pageAspect
-                        val fitH = if (pageAspect >= containerAspect) availW / pageAspect else availH
+                            .testTag("pdf_single_vertical_pager")
+                    ) { pageIndex ->
+                        val safeIndex = pageIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0))
+                        val pageAspect = doc.pageAspectRatios.getOrElse(safeIndex) { 0.707f }.coerceIn(0.25f, 4.0f)
 
-                        PdfSinglePageFitView(
-                            document = doc,
-                            pageIndex = safeIndex,
-                            targetWidthPx = targetRenderWidthPx,
-                            cache = pageCache,
-                            modifier = Modifier.size(width = fitW, height = fitH)
-                        )
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .displayCutoutPadding()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .padding(
+                                    start = 4.dp,
+                                    end = 4.dp,
+                                    top = topPad,
+                                    bottom = bottomPad
+                                )
+                                .graphicsLayer(
+                                    scaleX = if (verticalPagerState.currentPage == pageIndex) scale else 1f,
+                                    scaleY = if (verticalPagerState.currentPage == pageIndex) scale else 1f,
+                                    translationX = if (verticalPagerState.currentPage == pageIndex) offset.x else 0f,
+                                    translationY = if (verticalPagerState.currentPage == pageIndex) offset.y else 0f
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val availW = maxWidth
+                            val availH = maxHeight
+                            val containerAspect = if (availH.value > 0f) availW / availH else 1f
+                            val fitW = if (pageAspect >= containerAspect) availW else availH * pageAspect
+                            val fitH = if (pageAspect >= containerAspect) availW / pageAspect else availH
+
+                            PdfSinglePageFitView(
+                                document = doc,
+                                pageIndex = safeIndex,
+                                targetWidthPx = targetRenderWidthPx,
+                                cache = pageCache,
+                                modifier = Modifier.size(width = fitW, height = fitH)
+                            )
+                        }
                     }
                 } else {
                     LazyColumn(
                         state = listState,
-                        userScrollEnabled = scale <= 1.01f,
+                        userScrollEnabled = scale <= 1.01f && !isScrubberDragging,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(
                             start = 8.dp,
@@ -555,142 +665,233 @@ fun SecurePdfViewer(
                     }
                 }
 
-                // Top-right view mode toggle chip (Single page / Continuous scroll)
-                Surface(
-                    color = Color.Black.copy(alpha = 0.68f),
-                    shape = RoundedCornerShape(24.dp),
+                // Right-edge fast-scroll handle for long PDFs (stays clear of top buttons and bottom-right check mark)
+                AnimatedVisibility(
+                    visible = controlsVisible && doc.pageCount >= 4,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(
+                            top = if (maxWidth > maxHeight || maxHeight < 520.dp) 68.dp else 76.dp,
+                            bottom = if (maxWidth > maxHeight || maxHeight < 520.dp) 72.dp else (bottomOverlayPaddingDp + 72).dp,
+                            end = 2.dp
+                        )
+                ) {
+                    PdfFastScrollEdgeHandle(
+                        currentPage = displayedPageIndex,
+                        pageCount = doc.pageCount,
+                        onJumpToPage = jumpToPage,
+                        onDraggingChanged = { dragging ->
+                            isScrubberDragging = dragging
+                            if (dragging) onVerticalScrollActiveChanged(true)
+                        }
+                    )
+                }
+
+                // Top-right controls: horizontal file-switch lock toggle + single/continuous mode toggle
+                AnimatedVisibility(
+                    visible = controlsVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(top = 16.dp, end = 16.dp)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable { onToggleSinglePageMode() }
-                        .testTag("pdf_view_mode_toggle")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isSinglePageMode) {
-                                Icons.Default.ViewAgenda
+                        if (showFileSwitchLockToggle && doc.pageCount > 1) {
+                            val lockBg = if (isFileSwitchLocked) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
                             } else {
-                                Icons.Default.ViewDay
-                            },
-                            contentDescription = stringResource(R.string.cd_pdf_toggle_mode),
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = stringResource(
-                                if (isSinglePageMode) R.string.pdf_mode_single else R.string.pdf_mode_continuous
-                            ),
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
+                                Color.Black.copy(alpha = 0.68f)
+                            }
+                            val lockFg = if (isFileSwitchLocked) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                Color.White
+                            }
+                            Surface(
+                                color = lockBg,
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .clickable { onToggleFileSwitchLock() }
+                                    .testTag("pdf_file_switch_lock_toggle")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFileSwitchLocked) {
+                                            Icons.Default.Lock
+                                        } else {
+                                            Icons.Default.LockOpen
+                                        },
+                                        contentDescription = stringResource(R.string.cd_pdf_lock_switch),
+                                        tint = lockFg,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (isFileSwitchLocked) R.string.pdf_lock_switch_on else R.string.pdf_lock_switch_off
+                                        ),
+                                        color = lockFg,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.68f),
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable { onToggleSinglePageMode() }
+                                .testTag("pdf_view_mode_toggle")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isSinglePageMode) {
+                                        Icons.Default.ViewAgenda
+                                    } else {
+                                        Icons.Default.ViewDay
+                                    },
+                                    contentDescription = stringResource(R.string.cd_pdf_toggle_mode),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (isSinglePageMode) R.string.pdf_mode_single else R.string.pdf_mode_continuous
+                                    ),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Floating PDF page indicator + prev/next (single-page) + reset zoom button
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // Floating page jump scrubber bar (opened by tapping P.x / N badge)
+                AnimatedVisibility(
+                    visible = controlsVisible && showScrubberBar && doc.pageCount > 1,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(
+                            start = 16.dp,
+                            end = 72.dp,
+                            bottom = (bottomOverlayPaddingDp + 56).dp
+                        )
+                ) {
+                    PdfPageScrubberBar(
+                        currentPage = displayedPageIndex,
+                        pageCount = doc.pageCount,
+                        onJumpToPage = jumpToPage,
+                        onClose = { showScrubberBar = false }
+                    )
+                }
+
+                // Bottom-left tappable page indicator (opens page jump bar) + reset zoom button
+                AnimatedVisibility(
+                    visible = controlsVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .navigationBarsPadding()
                         .padding(start = 12.dp, bottom = bottomOverlayPaddingDp.dp, end = 72.dp)
                 ) {
-                    if (isSinglePageMode && doc.pageCount > 1) {
-                        IconButton(
-                            onClick = {
-                                if (singlePageIndex > 0) {
-                                    singlePageIndex -= 1
-                                    resetZoom()
-                                }
-                            },
-                            enabled = singlePageIndex > 0,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(Color.Black.copy(alpha = 0.68f), CircleShape)
-                                .testTag("pdf_prev_page_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = stringResource(R.string.cd_pdf_prev_page),
-                                tint = if (singlePageIndex > 0) Color.White else Color.White.copy(alpha = 0.35f)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.68f),
-                        shape = RoundedCornerShape(12.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.68f),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .then(
+                                    if (doc.pageCount > 1) {
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { showScrubberBar = !showScrubberBar }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("pdf_page_indicator_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.PictureAsPdf,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(
-                                    R.string.pdf_page_indicator,
-                                    (displayedPageIndex + 1).coerceIn(1, doc.pageCount),
-                                    doc.pageCount
-                                ),
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.testTag("pdf_page_indicator")
-                            )
-                        }
-                    }
-
-                    if (isSinglePageMode && doc.pageCount > 1) {
-                        IconButton(
-                            onClick = {
-                                if (singlePageIndex < doc.pageCount - 1) {
-                                    singlePageIndex += 1
-                                    resetZoom()
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureAsPdf,
+                                    contentDescription = if (doc.pageCount > 1) stringResource(R.string.cd_pdf_open_scrubber) else null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        R.string.pdf_page_indicator,
+                                        (displayedPageIndex + 1).coerceIn(1, doc.pageCount),
+                                        doc.pageCount
+                                    ),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.testTag("pdf_page_indicator")
+                                )
+                                if (doc.pageCount > 1) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.UnfoldMore,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
-                            },
-                            enabled = singlePageIndex < doc.pageCount - 1,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(Color.Black.copy(alpha = 0.68f), CircleShape)
-                                .testTag("pdf_next_page_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = stringResource(R.string.cd_pdf_next_page),
-                                tint = if (singlePageIndex < doc.pageCount - 1) Color.White else Color.White.copy(alpha = 0.35f)
-                            )
+                            }
                         }
-                    }
 
-                    if (abs(scale - 1f) > 0.05f) {
-                        IconButton(
-                            onClick = resetZoom,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(Color.Black.copy(alpha = 0.68f), CircleShape)
-                                .testTag("pdf_reset_zoom_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ZoomOutMap,
-                                contentDescription = stringResource(R.string.cd_pdf_reset_zoom),
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        if (abs(scale - 1f) > 0.05f) {
+                            IconButton(
+                                onClick = resetZoom,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(Color.Black.copy(alpha = 0.68f), CircleShape)
+                                    .testTag("pdf_reset_zoom_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ZoomOutMap,
+                                    contentDescription = stringResource(R.string.cd_pdf_reset_zoom),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

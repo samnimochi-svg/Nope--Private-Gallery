@@ -58,6 +58,7 @@ import coil.compose.AsyncImage
 import com.example.GalleryMedia
 import com.example.R
 import com.example.SavedMarkedSession
+import com.example.formatFileSize
 import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -185,6 +186,7 @@ fun SavedMarkedListsSheet(
                 ) {
                     items(sessions, key = { it.id }) { session ->
                         val items = session.mediaIds.mapNotNull { mediaById[it] }
+                        val totalBytes = items.sumOf { it.sizeBytes }
                         val formattedDate = remember(session.createdAtMillis, context) {
                             val date = Date(session.createdAtMillis)
                             "${DateFormat.getMediumDateFormat(context).format(date)} ${DateFormat.getTimeFormat(context).format(date)}"
@@ -259,7 +261,11 @@ fun SavedMarkedListsSheet(
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = stringResource(R.string.saved_checks_item_count, items.size),
+                                        text = stringResource(
+                                            R.string.saved_checks_item_count_with_size,
+                                            items.size,
+                                            formatFileSize(totalBytes)
+                                        ),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,

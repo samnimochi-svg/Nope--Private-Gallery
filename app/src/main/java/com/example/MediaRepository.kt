@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 data class GalleryMedia(
@@ -15,8 +16,22 @@ data class GalleryMedia(
     val isGif: Boolean = false,
     val isPdf: Boolean = false,
     val displayName: String? = null,
+    val sizeBytes: Long = 0L,
     val isSelected: Boolean = false
 )
+
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = 1024.0
+    val mb = kb * 1024.0
+    val gb = mb * 1024.0
+    return when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / kb)
+        bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / mb)
+        else -> String.format(Locale.US, "%.2f GB", bytes / gb)
+    }
+}
 
 class MediaRepository(private val context: Context) {
     private val historyDir = File(context.filesDir, "history")
@@ -41,6 +56,7 @@ class MediaRepository(private val context: Context) {
                 isGif = isG,
                 isPdf = isP,
                 displayName = metaPrefs.getString(id, null),
+                sizeBytes = file.length(),
                 isSelected = false
             )
         }
@@ -103,12 +119,8 @@ class MediaRepository(private val context: Context) {
                 }
             }
 
-            val cleanDisplayName = if (isPdf) {
-                rawName?.trim()?.take(60)?.ifBlank { null }
-                    ?: context.getString(R.string.pdf_default_name)
-            } else {
-                null
-            }
+            val cleanDisplayName = rawName?.trim()?.take(60)?.ifBlank { null }
+                ?: if (isPdf) context.getString(R.string.pdf_default_name) else null
             if (cleanDisplayName != null) {
                 metaPrefs.edit().putString(id, cleanDisplayName).apply()
             }
@@ -120,6 +132,7 @@ class MediaRepository(private val context: Context) {
                 isGif = isGif && !isPdf,
                 isPdf = isPdf,
                 displayName = cleanDisplayName,
+                sizeBytes = destFile.length(),
                 isSelected = true
             )
         } catch (e: Exception) {
